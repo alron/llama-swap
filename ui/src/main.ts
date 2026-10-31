@@ -1,6 +1,9 @@
 import "./index.css";
 import App from "./App.svelte";
 import { mount } from "svelte";
+import { watchSession } from "./lib/session";
+
+watchSession();
 
 // After llama-swap is upgraded, a tab that was left open still references the
 // old hashed chunk filenames. The server answers those with a 404 (text/plain),
