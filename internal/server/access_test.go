@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"slices"
 	"strings"
 	"testing"
@@ -233,6 +235,20 @@ func TestServer_AccessOneModelPerRequest(t *testing.T) {
 		{"query key in another case", httptest.NewRequest(http.MethodGet, "/props?model=m1&Model=m2", nil), http.StatusBadRequest},
 		{"empty second query model", httptest.NewRequest(http.MethodGet, "/props?model=m1&model=", nil), http.StatusBadRequest},
 		{"GET with a body", httptest.NewRequest(http.MethodGet, "/props?model=m1", strings.NewReader(`{"model":"m2"}`)), http.StatusBadRequest},
+		{"query with a bad escape", httptest.NewRequest(http.MethodGet, "/props?model=m1&model=%zz", nil), http.StatusBadRequest},
+		{"query with a trailing %", httptest.NewRequest(http.MethodGet, "/props?model=m1&model=m2%", nil), http.StatusBadRequest},
+		{"second Content-Encoding line", func() *http.Request {
+			r := post("/v1/chat/completions", `{"model":"m1"}`)
+			r.Header.Add("Content-Encoding", "identity")
+			r.Header.Add("Content-Encoding", "gzip")
+			return r
+		}(), http.StatusBadRequest},
+		{"upgrade on a model route", func() *http.Request {
+			r := httptest.NewRequest(http.MethodGet, "/props?model=m1", nil)
+			r.Header.Set("Connection", "Upgrade")
+			r.Header.Set("Upgrade", "h2c")
+			return r
+		}(), http.StatusForbidden},
 		{"plain JSON", post("/v1/chat/completions", `{"model":"m1","messages":[]}`), http.StatusOK},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -341,5 +357,67 @@ func TestServer_AccessRefusesRealtime(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/v1/realtime?model=m1", nil)
 	if w := serveAs(s, "alice-key", r); w.Code != http.StatusForbidden {
 		t.Errorf("status = %d, want 403", w.Code)
+	}
+}
+
+// TestServer_AccessForwardsWhatWasChecked pins that a limited key's request
+// reaches the upstream in the form it was checked in: no charset that could
+// have the body decoded differently, and file parts keeping their type.
+func TestServer_AccessForwardsWhatWasChecked(t *testing.T) {
+	s := accessServer(t, "[m1]")
+	local := s.local.(*stubRouter)
+	var got *http.Request
+	var body []byte
+	local.serveHTTP = func(w http.ResponseWriter, r *http.Request) {
+		got = r
+		body, _ = io.ReadAll(r.Body)
+		_, _ = w.Write([]byte("ok"))
+	}
+
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"m1","x":"+ACI-,+ACI-model+ACI-:+ACI-m2"}`))
+	r.Header.Set("Content-Type", "application/json; charset=utf-7")
+	if w := serveAs(s, "alice-key", r); w.Code != http.StatusOK {
+		t.Fatalf("utf-7 JSON: status = %d", w.Code)
+	}
+	if ct := got.Header.Get("Content-Type"); ct != "application/json" {
+		t.Errorf("upstream Content-Type = %q, want a bare application/json", ct)
+	}
+
+	r = multipartBody(t, "/v1/audio/transcriptions", func(mw *multipart.Writer) {
+		_ = mw.WriteField("model", "m1")
+		h := make(textproto.MIMEHeader)
+		h.Set("Content-Disposition", `form-data; name="file"; filename="a.png"`)
+		h.Set("Content-Type", "image/png")
+		pw, _ := mw.CreatePart(h)
+		_, _ = pw.Write([]byte("PNG"))
+	})
+	if w := serveAs(s, "alice-key", r); w.Code != http.StatusOK {
+		t.Fatalf("multipart: status = %d", w.Code)
+	}
+	_, params, _ := mime.ParseMediaType(got.Header.Get("Content-Type"))
+	mr := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	for {
+		part, err := mr.NextPart()
+		if err != nil {
+			break
+		}
+		if part.FormName() == "file" && part.Header.Get("Content-Type") != "image/png" {
+			t.Errorf("file part Content-Type = %q, want image/png kept", part.Header.Get("Content-Type"))
+		}
+	}
+}
+
+// TestServer_AccessRefusesRealtimeHandshake pins that a limited key opening
+// a realtime websocket that names its model later is refused before the
+// handshake, not after.
+func TestServer_AccessRefusesRealtimeHandshake(t *testing.T) {
+	s := accessServer(t, "[m1]")
+	r := httptest.NewRequest(http.MethodGet, "/v1/realtime?intent=transcription", nil)
+	r.Header.Set("Connection", "Upgrade")
+	r.Header.Set("Upgrade", "websocket")
+	r.Header.Set("Sec-WebSocket-Version", "13")
+	r.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	if w := serveAs(s, "alice-key", r); w.Code != http.StatusForbidden {
+		t.Errorf("status = %d, want 403 before any upgrade", w.Code)
 	}
 }

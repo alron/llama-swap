@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/mostlygeek/llama-swap/internal/auth"
@@ -48,9 +49,11 @@ func createAccessModelMiddleware(cfg config.Config, report auth.Reporter) chain.
 			// A realtime session names models in its events, which llama-swap
 			// reads only the first of and then relays, so it cannot hold a
 			// limited key to its models.
-			if r.URL.Path == "/v1/realtime" {
+			// After a 101 llama-swap sees nothing more, so a client could send
+			// the upstream any request over an upgraded connection.
+			if r.URL.Path == "/v1/realtime" || len(r.Header.Values("Upgrade")) > 0 {
 				report.Report(r, auth.Event{Kind: auth.AccessDenied, Who: who})
-				swaputil.SendResponse(w, r, http.StatusForbidden, "forbidden: this key may only use the models auth.access lists for it, and not over /v1/realtime")
+				swaputil.SendResponse(w, r, http.StatusForbidden, "forbidden: this key may only use the models auth.access lists for it, and not over /v1/realtime or an upgraded connection")
 				return
 			}
 			model, err := checkedModel(r)
@@ -94,11 +97,14 @@ func unclear(reason string) error { return &unclearModelError{reason} }
 // one model key under any case, and a form body, which is rebuilt from what
 // Go parsed so nothing else reaches the upstream.
 func checkedModel(r *http.Request) (string, error) {
-	if strings.Contains(r.URL.RawQuery, ";") {
-		return "", unclear("a limited key's query may not contain ';'")
+	// url.ParseQuery fails on a ';' or a bad escape, pairs a lenient reader
+	// would still find.
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return "", unclear("a limited key's query must decode cleanly")
 	}
 	var names []string
-	for key, values := range r.URL.Query() {
+	for key, values := range query {
 		if strings.EqualFold(key, "model") {
 			names = append(names, values...)
 		}
@@ -117,8 +123,12 @@ func checkedModel(r *http.Request) (string, error) {
 		if len(r.Header.Values("Content-Type")) > 1 {
 			return "", unclear("a limited key's request may carry one Content-Type")
 		}
-		if enc := r.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
-			return "", unclear("a limited key's request body may not be encoded")
+		for _, line := range r.Header.Values("Content-Encoding") {
+			for _, enc := range strings.Split(line, ",") {
+				if enc = strings.TrimSpace(enc); enc != "" && !strings.EqualFold(enc, "identity") {
+					return "", unclear("a limited key's request body may not be encoded")
+				}
+			}
 		}
 		raw := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(raw)
@@ -136,6 +146,9 @@ func checkedModel(r *http.Request) (string, error) {
 				return "", err
 			}
 			names = append(names, bodyNames...)
+			// The body was checked as UTF-8 JSON; a charset parameter could
+			// have the upstream decode it as something else.
+			r.Header.Set("Content-Type", "application/json")
 		case "multipart/form-data", "application/x-www-form-urlencoded":
 			if readAsJSON || readAsMultipart != (mediaType == "multipart/form-data") {
 				return "", unclear("a limited key's Content-Type must name one body format")

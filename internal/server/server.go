@@ -447,7 +447,10 @@ func (s *Server) routes() {
 		case "/v1/realtime":
 			// Realtime transcription clients name the model in a
 			// session.update event rather than the URL; see realtime_defer.go.
-			h = deferRealtimeModel(authMW, h)
+			// Limited keys are refused realtime; do it before the handshake
+			// rather than after the model arrives.
+			refuse := createAccessRefuseMiddleware(s.cfg, reportAuth)
+			h = deferRealtimeModel(func(next http.Handler) http.Handler { return authMW(refuse(next)) }, h)
 		case "/props":
 			// autoload=false must not start the model; see props.go.
 			h = modelChain.ThenFunc(s.handleProps)

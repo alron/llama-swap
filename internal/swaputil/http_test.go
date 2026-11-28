@@ -1009,3 +1009,21 @@ func TestFetchContext_BodyOverSizeCap(t *testing.T) {
 		t.Fatalf("err = %v, want it to wrap *http.MaxBytesError with Limit 10", err)
 	}
 }
+
+// TestReencodeFormBody_DropsCharset pins that a rebuilt urlencoded body goes
+// out without the charset the client declared: the encoding is ASCII, and a
+// charset such as utf-7 could only have the next reader decode it
+// differently.
+func TestReencodeFormBody_DropsCharset(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("model=m1&x=%2BACY-model%2BAD0-m2"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-7")
+	if err := r.ParseForm(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReencodeFormBody(r); err != nil {
+		t.Fatal(err)
+	}
+	if ct := r.Header.Get("Content-Type"); ct != "application/x-www-form-urlencoded" {
+		t.Errorf("Content-Type = %q, want it without a charset", ct)
+	}
+}

@@ -225,12 +225,16 @@ Things to know:
   from the body, a body that is not one valid JSON object or a form, an
   encoded body, or a `;` in the query. Form bodies are rebuilt from what
   llama-swap parsed before they are sent on.
-- **`/upstream/` and `/v1/realtime` are closed to limited keys.** `/upstream/`
-  passes requests to the upstream's, or a peer's, whole HTTP API, and a
-  realtime session names models in events llama-swap does not check.
+- **`/upstream/`, `/v1/realtime` and upgraded connections are closed to
+  limited keys.** `/upstream/` passes requests to the upstream's, or a
+  peer's, whole HTTP API; a realtime session names models in events
+  llama-swap does not check; and after an upgrade llama-swap sees nothing
+  more of the connection.
 - **Other fields that pick a model are not checked.** Some APIs take more than
   `model`, such as OpenRouter's `models` fallback list. For a peer like that,
-  remove the field with `peers.<id>.filters.stripParams`.
+  remove the field with `peers.<id>.filters.stripParams`. A gateway that picks
+  the model from a request header cannot be guarded this way; do not give
+  limited keys a peer like that.
 - **Name every key or none.** A list of keys is anonymous: those keys have
   full access and `access` cannot refer to them. `apiKeys` cannot be named and
   cannot be combined with `auth`, so move the keys into `auth.settings`.
@@ -267,7 +271,9 @@ logged as a failure, and neither is a browser's stale Basic login under
 Each line is one event and keeps its format, so a tool such as fail2ban can
 match the failures. Match from the start of the line: the quoted fields hold
 text clients chose, values a client sent are cut at 200 bytes, and line breaks
-in any log message are escaped.
+in llama-swap's own messages are escaped. Model servers' output is written as
+they printed it, so where `logToStdout` mixes it in, a server that echoes
+client text can write a line of its own.
 
 `addr` is always the address of the connection. Behind a reverse proxy that is
 the proxy, so act on the proxy's own log there instead. A `forwarded="..."`
