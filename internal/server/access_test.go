@@ -243,6 +243,17 @@ func TestServer_AccessOneModelPerRequest(t *testing.T) {
 			r.Header.Add("Content-Encoding", "gzip")
 			return r
 		}(), http.StatusBadRequest},
+		{"invalid UTF-8 in a filename", multipartBody(t, "/v1/audio/transcriptions?model=m1", func(mw *multipart.Writer) {
+			h := make(textproto.MIMEHeader)
+			h.Set("Content-Disposition", "form-data; name=\"file\"; filename*=UTF-8''a%85.wav")
+			pw, _ := mw.CreatePart(h)
+			_, _ = pw.Write([]byte("RIFF"))
+		}), http.StatusBadRequest},
+		{"form body on a JSON endpoint", func() *http.Request {
+			r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("model=m1&models=m2"))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			return r
+		}(), http.StatusBadRequest},
 		{"line break in a filename", multipartBody(t, "/v1/audio/transcriptions?model=m1", func(mw *multipart.Writer) {
 			h := make(textproto.MIMEHeader)
 			h.Set("Content-Disposition", "form-data; name=\"file\"; filename*=UTF-8''a.wav%0D%0AContent-Disposition%3A%20form-data%3B%20name%3Dmodel")

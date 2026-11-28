@@ -9,8 +9,10 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/mostlygeek/llama-swap/internal/auth"
 	"github.com/mostlygeek/llama-swap/internal/chain"
@@ -143,6 +145,11 @@ func checkedModel(r *http.Request) (string, error) {
 		// names, so the parsed type must be the one it found.
 		readAsJSON := strings.Contains(raw, "application/json")
 		readAsMultipart := !readAsJSON && strings.Contains(raw, "multipart/form-data")
+		// Filters such as stripParams rewrite JSON bodies only, so a JSON
+		// endpoint takes nothing else from a limited key.
+		if slices.Contains(modelPostJSONRoutes, r.URL.Path) && mediaType != "application/json" {
+			return "", unclear("a limited key must send this endpoint a JSON body")
+		}
 		switch mediaType {
 		case "application/json":
 			bodyNames, err := jsonModels(r)
@@ -159,8 +166,8 @@ func checkedModel(r *http.Request) (string, error) {
 			}
 			if r.MultipartForm != nil {
 				for key := range r.MultipartForm.Value {
-					if hasControl(key) {
-						return "", unclear("a limited key's form names may not contain control characters")
+					if !plainName(key) {
+						return "", unclear("a limited key's form names must be valid UTF-8 without control characters")
 					}
 				}
 				for key, files := range r.MultipartForm.File {
@@ -168,8 +175,8 @@ func checkedModel(r *http.Request) (string, error) {
 						return "", unclear("a limited key's request may not send model as a file")
 					}
 					for _, fh := range files {
-						if hasControl(key) || hasControl(fh.Filename) {
-							return "", unclear("a limited key's form names may not contain control characters")
+						if !plainName(key) || !plainName(fh.Filename) {
+							return "", unclear("a limited key's form names must be valid UTF-8 without control characters")
 						}
 					}
 				}
@@ -264,8 +271,10 @@ func dropUpgrade(h http.Header) {
 	}
 }
 
-// hasControl reports whether s holds a control character, such as a line
-// break decoded from an RFC 2231 name.
-func hasControl(s string) bool {
-	return strings.IndexFunc(s, unicode.IsControl) >= 0
+// plainName reports whether a form name or filename is valid UTF-8 without
+// control characters. A line break decoded from an RFC 2231 name could start
+// a header of its own, and some parsers drop a whole form over an invalid
+// byte, leaving the upstream to fall back to its default model.
+func plainName(s string) bool {
+	return utf8.ValidString(s) && strings.IndexFunc(s, unicode.IsControl) < 0
 }

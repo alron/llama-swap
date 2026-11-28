@@ -222,8 +222,9 @@ Things to know:
   the model it reads, and the upstream or peer reads the request again. So a
   limited key's request gets a 400 when another reader could find a
   different model: a second `model` key in any case, a `?model=` that differs
-  from the body, a body that is not one valid JSON object or a form, an
-  encoded body, or a `;` in the query. Form bodies are rebuilt from what
+  from the body, a body that is not one valid JSON object or a form, a form
+  sent to a JSON endpoint (filters such as `stripParams` only rewrite JSON),
+  an encoded body, or a `;` in the query. Form bodies are rebuilt from what
   llama-swap parsed before they are sent on.
 - **`/upstream/` and `/v1/realtime` are closed to limited keys, and their
   connections are not upgraded.** `/upstream/` passes requests to the
@@ -231,9 +232,10 @@ Things to know:
   models in events llama-swap does not check. An offer to upgrade the
   connection, such as to h2c, is dropped and the request served as it is,
   since after an upgrade llama-swap would see nothing more of it.
-- **Form names and filenames may not hold control characters.** A line break
-  decoded from such a name could start a header of its own in the part the
-  upstream reads.
+- **Form names and filenames must be valid UTF-8 without control
+  characters.** A line break decoded from such a name could start a header of
+  its own in the part the upstream reads, and some parsers drop a whole form
+  over an invalid byte.
 - **Other fields that pick a model are not checked.** Some APIs take more than
   `model`, such as OpenRouter's `models` fallback list. For a peer like that,
   remove the field with `peers.<id>.filters.stripParams`. A gateway that picks
