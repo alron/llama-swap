@@ -58,7 +58,7 @@ const defaultUIConfig = (): UIConfig => ({
 export const uiConfig = writable<UIConfig>(defaultUIConfig());
 /** False when the config sets helpagent.disable, which hides the Help page. */
 export const helpAgentEnabled = derived(uiConfig, ($uiConfig) => !$uiConfig.helpagent?.disable);
-/** True when security.auth.mode is form, which gives the UI a logout button. */
+/** True when auth.use is form, which gives the UI a logout button. */
 export const formLoginEnabled = derived(uiConfig, ($uiConfig) => !!$uiConfig.auth?.formLogin);
 export const performanceEnabled = writable<boolean>(false);
 export const tailcatStatus = writable<TailcatStatus>({ enabled: false, address: "", models: [] });

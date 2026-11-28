@@ -216,7 +216,9 @@ apiKeys:
 #   - form: gives browsers a login page instead of the Basic dialog, which
 #     password managers handle better; API clients send keys as with basic.
 #     It replaces basic and cannot be listed with it.
-#   - deny: may end the list for clarity; it changes nothing
+#   - deny: may end the list for clarity; on its own it denies everything
+# - keys under settings with an empty use, or a misspelled setting, fail the
+#   config rather than leave it open
 # - settings: each handler's settings; those of a handler not in use are ignored
 # auth:
 #   use: [basic, deny]
@@ -248,7 +250,9 @@ apiKeys:
 # named keys, some limited to models:
 # - basic and form keys may be a map of names to keys instead of a list
 # - access: limits named keys; a key with an entry may only use its models,
-#   and nothing else (no web UI, no /api/); a key without one has full access
+#   and nothing else (no web UI, /api/ or /upstream/); a key without one has
+#   full access
+#   - a limited key's request must name a single model, else a 400
 #   - models: any name a client can send (model, alias, selector, profile pin,
 #     peerID/model); aliases count as their model; "*" allows every model
 # auth:

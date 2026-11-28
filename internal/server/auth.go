@@ -43,7 +43,7 @@ func newAuthChain(cfg config.Config) *auth.Chain {
 		case config.AuthForm:
 			handlers = append(handlers, form.New(a.Settings.Form))
 		case config.AuthDeny:
-			// Every chain ends by denying what no handler allowed.
+			handlers = append(handlers, auth.Deny{})
 		}
 	}
 	return auth.NewChain(handlers...)

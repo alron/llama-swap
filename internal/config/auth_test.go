@@ -34,7 +34,7 @@ auth:
 	})
 
 	t.Run("no auth allows all", func(t *testing.T) {
-		cfg, err := LoadConfigFromReader(strings.NewReader("auth:\n  settings:\n    basic: [unused]\n"))
+		cfg, err := LoadConfigFromReader(strings.NewReader("models: {}\n"))
 		assert.NoError(t, err)
 		assert.Empty(t, cfg.EffectiveAuth().Use)
 	})
@@ -47,6 +47,12 @@ auth:
 		"basic without key": {"auth:\n  use: [basic]\n", "basic needs at least one key"},
 		"key with space":    {"auth:\n  use: [basic]\n  settings:\n    basic: [\"a b\"]\n", "auth.settings.basic[0]: api key cannot contain whitespace"},
 		"empty key":         {"auth:\n  use: [basic]\n  settings:\n    basic: [\"\"]\n", "auth.settings.basic[0]: empty api key"},
+		// Keys with no handler to check them would allow every request.
+		"keys without use":   {"auth:\n  settings:\n    basic: [k1]\n", "keys are set but auth.use is empty"},
+		"form keys, no use":  {"auth:\n  use: []\n  settings:\n    form:\n      keys: [k1]\n", "keys are set but auth.use is empty"},
+		"misspelled use":     {"auth:\n  uses: [basic]\n  settings:\n    basic: [k1]\n", `unknown setting "uses"`},
+		"misspelled access":  {"auth:\n  use: [basic]\n  settings:\n    basic: {alice: k1}\n  acess:\n    alice: {models: [m1]}\n", `unknown setting "acess"`},
+		"misspelled setting": {"auth:\n  use: [form]\n  settings:\n    form:\n      keys: [k1]\n      sessionTtl: 60\n", `unknown setting "sessionTtl"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := LoadConfigFromReader(strings.NewReader(c.yaml))
@@ -202,7 +208,8 @@ func TestConfig_Access(t *testing.T) {
 		"no models":     {accessConfig("  access:\n    alice:\n      models: []\n"), "list at least one model"},
 		"unknown model": {accessConfig("  access:\n    alice:\n      models: [m3]\n"), `unknown model "m3"`},
 		"unnamed keys":  {"apiKeys: [one]\nauth:\n  access:\n    alice:\n      models: [m1]\n", "apiKeys and auth cannot both be set"},
-		"no handler":    {"auth:\n  access:\n    alice:\n      models: [m1]\n", "needs auth.use basic or form"},
+		"no handler":    {"auth:\n  access:\n    alice:\n      models: [m1]\n", "auth.use is empty"},
+		"deny only":     {"auth:\n  use: [deny]\n  access:\n    alice:\n      models: [m1]\n", "needs auth.use basic or form"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := LoadConfigFromReader(strings.NewReader(c.yaml))

@@ -763,7 +763,7 @@
                     },
                     "uniqueItems": true,
                     "default": [],
-                    "description": "Handlers asked about each request, in order. The first to allow a request lets it through, and a request none allows is denied. Empty (the default) allows every request. 'basic' accepts the keys in settings.basic. 'form' accepts the keys in settings.form.keys from API clients and gives browsers a login page instead of the Basic dialog; it replaces basic and cannot be listed with it. 'deny' may end the list for clarity; it changes nothing."
+                    "description": "Handlers asked about each request, in order. The first to allow a request lets it through, and a request none allows is denied. Empty (the default) allows every request. 'basic' accepts the keys in settings.basic. 'form' accepts the keys in settings.form.keys from API clients and gives browsers a login page instead of the Basic dialog; it replaces basic and cannot be listed with it. 'deny' may end the list for clarity; on its own it denies every request. Keys set under settings with an empty list fail the config."
                 },
                 "settings": {
                     "type": "object",
@@ -844,7 +844,7 @@
                 },
                 "access": {
                     "type": "object",
-                    "description": "Limits named keys, by name: a key with an entry may only use the models it lists, and nothing else, such as the web UI or the /api/ endpoints. A key without an entry has full access. Needs basic or form with named keys.",
+                    "description": "Limits named keys, by name: a key with an entry may only use the models it lists, one per request, and nothing else, such as the web UI, /api/ or /upstream/. A key without an entry has full access. Needs basic or form with named keys.",
                     "additionalProperties": {
                         "type": "object",
                         "properties": {

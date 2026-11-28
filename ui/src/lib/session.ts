@@ -1,5 +1,5 @@
 /**
- * Form login (security.auth.mode: form). The UI never handles the API key
+ * Form login (auth.use: [form]). The UI never handles the API key
  * itself: the login page at <prefix>/ui/login sets a session cookie, and the
  * browser attaches it to every same-origin fetch and EventSource the same way
  * it re-sent cached Basic credentials before.

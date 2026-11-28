@@ -74,11 +74,11 @@ func (k *Keys) UnmarshalYAML(node *yaml.Node) error {
 		*k = keys
 	case yaml.ScalarNode:
 		if node.Tag != "!!null" {
-			return fmt.Errorf("line %d: keys must be a list of keys or a map of names to keys", node.Line)
+			return fmt.Errorf("keys must be a list of keys or a map of names to keys")
 		}
 		*k = nil
 	default:
-		return fmt.Errorf("line %d: keys must be a list of keys or a map of names to keys", node.Line)
+		return fmt.Errorf("keys must be a list of keys or a map of names to keys")
 	}
 	return nil
 }

@@ -70,6 +70,14 @@ type RouteProvider interface {
 	Routes(mux *http.ServeMux)
 }
 
+// Deny is the handler for auth.use's deny: it allows nothing. A chain ends by
+// denying what no handler allowed anyway, so deny only matters on its own,
+// where it denies every request instead of leaving the chain empty, which
+// would allow everything.
+type Deny struct{}
+
+func (Deny) Allow(*http.Request) (bool, string, error) { return false, "", nil }
+
 // Denial is an error that denies a request with a specific status, such as a
 // 403 for credentials sent from another site.
 type Denial struct {

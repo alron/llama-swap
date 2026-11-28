@@ -51,8 +51,14 @@ auth:
 ```
 
 `basic` is one handler; `form` (below) is the other. A config sets `apiKeys`
-or `auth`, not both; with both, it fails to load. Leaving `auth.use` empty allows every
-request, like an empty `apiKeys`.
+or `auth`, not both; with both, it fails to load. Leaving `auth.use` empty
+allows every request, like an empty `apiKeys`, but keys set under
+`auth.settings` with an empty `auth.use` fail the config rather than leave it
+open. So does a misspelled setting under `auth`. `use: [deny]` on its own
+denies every request.
+
+Quote keys that YAML could read as something else, such as numbers:
+`"0123456789"` stays a key, while unquoted it loads as `1.23456789e+08`.
 
 The keys in `apiKeys` are equivalent. Named keys in the `auth` block can be
 limited to some models (see below), but llama-swap has no per-key rate
@@ -139,7 +145,9 @@ Things to know:
   signed with a secret generated at startup. Set `sessionSecret` (32+
   characters, ideally `${env.*}`) to keep them across restarts. Changing it, or
   removing the key a browser logged in with, logs that browser out without
-  affecting API clients. Logging out only clears that browser's cookie.
+  affecting API clients. Lowering `sessionTTL` ends the sessions issued for
+  longer than the new value. Logging out only clears that browser's cookie,
+  and logging in replaces any other session it held.
 - **Each instance has its own login.** Cookies ignore the port, so instances on
   one host see each other's cookies, but each accepts only its own. Instances
   share a login only when they share both `sessionSecret` and the key. Running
@@ -148,7 +156,7 @@ Things to know:
   in only on the process that issued its cookie.
 - **The session only works from this instance's own pages.** Requests that a
   page on another site or port makes the browser send get a 403, and
-  `GET /unload` always needs an API key in a header. Links from elsewhere still
+  `/unload` always needs an API key in a header. Links from elsewhere still
   open the UI, and a link to `/upstream/<model>/` still loads that model. Over
   plain HTTP, a GET that asks for HTML looks like a page load, so a page on
   another port of the same host can also send one, for example to load a
@@ -195,22 +203,34 @@ auth:
 ```
 
 `admin` has no entry, so it has full access. `alice` may use `llama` and
-`qwen-coder` for inference and `/upstream/<model>/`, sees only those two in
-`/v1/models`, and gets a 403 everywhere else: the web UI, everything under
-`/api/`, `/unload`, `/logs`. Every key with an entry is API-only, for the
-models it lists; `models: ["*"]` makes an API-only key for every model.
+`qwen-coder` for inference, sees only those two in `/v1/models`, and gets a
+403 everywhere else: the web UI, everything under `/api/`, `/upstream/`,
+`/unload`, `/logs`. Every key with an entry is API-only, for the models it
+lists; `models: ["*"]` makes an API-only key for every model.
 
 Things to know:
 
 - **Models go by any name a client can send.** A model ID, alias, selector,
   profile pin or `peerID/model`. An alias counts as its model. A selector or
   profile pin is checked by the name the client sent, so granting it grants
-  whatever model it picks.
+  whatever model it picks. A name a selector or pin routes elsewhere must be
+  granted by that name: a grant on a model does not cover an alias of it that
+  a profile pins to another model.
+- **A request may name only one model.** A limited key's request naming two,
+  such as a repeated `model` key in the JSON body or a `?model=` that differs
+  from the body, gets a 400, since llama-swap and the upstream could read
+  different ones.
+- **`/upstream/` is closed to limited keys.** It passes requests through to
+  the upstream's, or a peer's, whole HTTP API, so it would let a key past its
+  models.
 - **Name every key or none.** A list of keys is anonymous: those keys have
   full access and `access` cannot refer to them. `apiKeys` cannot be named and
   cannot be combined with `auth`, so move the keys into `auth.settings`.
 - **A name `access` does not know fails the config.** A typo would otherwise
   leave the key you meant to limit with full access.
+- **Entries split across config files combine.** With `-config-dir`, models
+  listed for a key in two files add up, so a file can widen a key's access but
+  not narrow it.
 - **With `form`, a login counts as the key used.** A limited key can log in,
   but the UI then answers 403, since the UI is not one of its models.
 

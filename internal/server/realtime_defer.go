@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -56,9 +57,16 @@ func deferRealtimeModel(auth func(http.Handler) http.Handler, next http.Handler)
 			next.ServeHTTP(w, r)
 			return
 		}
-		deferred.ServeHTTP(w, r)
+		// auth strips the session cookie before next sees it, but next
+		// authenticates the request again, so keep the cookie for it.
+		cookies := slices.Clone(r.Header.Values("Cookie"))
+		deferred.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), heldCookiesKey{}, cookies)))
 	})
 }
+
+// heldCookiesKey carries the Cookie header deferRealtimeModel had before auth
+// stripped it.
+type heldCookiesKey struct{}
 
 // realtimeEventModel returns the model a client event names for the session,
 // and whether the event is a session update at all. session.model is used
@@ -135,6 +143,9 @@ func serveRealtimeDeferred(w http.ResponseWriter, r *http.Request, next http.Han
 	defer stop()
 
 	up := r.Clone(swaputil.SetClientContext(ctx, ctx))
+	if cookies, ok := r.Context().Value(heldCookiesKey{}).([]string); ok && len(cookies) > 0 {
+		up.Header["Cookie"] = cookies
+	}
 	q := up.URL.Query()
 	q.Set("model", model)
 	up.URL.RawQuery = q.Encode()

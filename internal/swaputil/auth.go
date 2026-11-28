@@ -6,7 +6,7 @@ import (
 )
 
 // LoginRequiredHeader marks llama-swap's own "log in" answers to a browser
-// under security.auth.mode: form: the 401 a script's request gets and the
+// under the form auth handler: the 401 a script's request gets and the
 // redirect a page load gets. The UI goes to the login page when it sees it,
 // and the peer proxy uses it to recognize a peer asking for a login.
 const LoginRequiredHeader = "X-Llama-Swap-Login"

@@ -876,3 +876,71 @@ func TestForm_FrameHeaders(t *testing.T) {
 		})
 	}
 }
+
+// TestForm_LoweredTTLEndsLongerSessions pins that lowering sessionTTL ends
+// sessions issued under the longer one, which would otherwise last as long
+// as they were issued for. A session with no more left than the new
+// sessionTTL keeps it.
+func TestForm_LoweredTTLEndsLongerSessions(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	withTTL := func(seconds int) *sessionAuth {
+		cfg := formLoginConfig("secret")
+		noCap := 0
+		cfg.Auth.Settings.Form.SessionTTL = &seconds
+		cfg.Auth.Settings.Form.SessionMaxLifetime = &noCap
+		sa := sessionsFor(cfg)
+		sa.now = func() time.Time { return now }
+		return sa
+	}
+
+	long := withTTL(200 * 24 * 60 * 60)
+	issued := long.cookie(httptest.NewRequest(http.MethodPost, "/ui/login", nil), long.start(config.Key{Value: "secret"}))
+	if _, ok := withTTL(60).parse(issued); ok {
+		t.Error("a 200-day session still counts after sessionTTL was lowered to 60s")
+	}
+
+	// Due to end within the new sessionTTL: unaffected.
+	short := withTTL(60)
+	recent := short.cookie(httptest.NewRequest(http.MethodPost, "/ui/login", nil), short.start(config.Key{Value: "secret"}))
+	if _, ok := withTTL(120).parse(recent); !ok {
+		t.Error("a 60s session stopped counting under a longer sessionTTL")
+	}
+	if _, ok := withTTL(60).parse(recent); !ok {
+		t.Error("a session issued under the current sessionTTL does not count")
+	}
+}
+
+// TestForm_LoginReplacesOtherSessions pins that logging in expires this
+// instance's other session cookies, so a browser holding two never has the
+// cookies' order decide who it is.
+func TestForm_LoginReplacesOtherSessions(t *testing.T) {
+	cfg := config.Config{Auth: config.AuthConfig{
+		Use: []string{config.AuthForm},
+		Settings: config.AuthSettings{Form: config.FormAuthSettings{
+			Keys: config.Keys{{Name: "admin", Value: "admin-key"}, {Name: "alice", Value: "alice-key"}},
+		}},
+	}}
+	sa := sessionsFor(cfg)
+	admin := sessionCookieFor(sa, "admin-key", time.Now().Add(time.Hour))
+	foreign := &http.Cookie{Name: sessionCookiePrefix + "deadbeef", Value: "1.x"}
+
+	r := httptest.NewRequest(http.MethodPost, "/ui/login", strings.NewReader(url.Values{"password": {"alice-key"}}.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	r.AddCookie(admin)
+	r.AddCookie(foreign)
+	w := httptest.NewRecorder()
+	sa.handleLogin(w, r)
+
+	expired, issued := map[string]bool{}, ""
+	for _, c := range w.Result().Cookies() {
+		if c.MaxAge < 0 {
+			expired[c.Name] = true
+		} else {
+			issued = c.Name
+		}
+	}
+	if issued != sa.cookieName("alice-key") || !expired[admin.Name] || expired[foreign.Name] {
+		t.Errorf("issued %q, expired %v; want alice's issued, admin's expired, another instance's left alone", issued, expired)
+	}
+}

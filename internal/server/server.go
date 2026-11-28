@@ -499,8 +499,10 @@ func (s *Server) routes() {
 
 	// Upstream passthrough. Meter only the model-dispatched endpoints that can
 	// produce token usage/timings.
-	upstreamChain := authOnly.Append(
-		createAccessModelMiddleware(s.cfg),
+	// /upstream/ passes requests through to the upstream's or peer's whole
+	// HTTP API, a peer's with the peer's key, so a key auth.access limits to
+	// models is refused like on the other custom endpoints.
+	upstreamChain := apiChain.Append(
 		CreateProfileMiddleware(s),
 		CreateUpstreamInflightMiddleware(s.inflight, s.cfg),
 		CreateMetricsMiddleware(s.metrics, s.cfg),

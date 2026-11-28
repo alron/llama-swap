@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"strings"
 	"testing"
@@ -257,6 +259,17 @@ func TestServer_Unload_IgnoresSessionCookie(t *testing.T) {
 			wantCode: http.StatusUnauthorized,
 		},
 		{
+			// HEAD is served by the GET route, and over plain HTTP a page on
+			// another port can send one shaped like a page load.
+			name: "HEAD over plain HTTP with a session",
+			req: func() *http.Request {
+				r := plainHTTPRequest(http.MethodHead, "/unload", "text/html", "", "")
+				r.AddCookie(session)
+				return r
+			},
+			wantCode: http.StatusUnauthorized,
+		},
+		{
 			name: "browser with Basic auth",
 			req: func() *http.Request {
 				r := plainHTTPRequest(http.MethodGet, "/unload", "text/html", "", "")
@@ -391,5 +404,40 @@ func TestServer_StripsSessionCookieInBasicMode(t *testing.T) {
 	CreateAuthMiddleware(config.Config{RequiredAPIKeys: []string{"secret"}})(final).ServeHTTP(w, r)
 	if w.Code != http.StatusOK || forwarded != "comfy=1" {
 		t.Errorf("status = %d, forwarded Cookie = %q; want 200 with only comfy=1", w.Code, forwarded)
+	}
+}
+
+// TestServer_DeferredRealtimeWithSession pins that a websocket that names its
+// model only after connecting works with a form login too. The first auth
+// pass strips the session cookie, and the request is authenticated again once
+// the model is known.
+func TestServer_DeferredRealtimeWithSession(t *testing.T) {
+	update := `{"type":"session.update","session":{"type":"transcription","audio":{"input":{"transcription":{"model":"rt-model"}}}}}`
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, brw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = io.WriteString(brw, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		_, _ = brw.Write(textFrame(false, `{"type":"hello-from-upstream"}`))
+		_ = brw.Flush()
+		_, _ = io.Copy(io.Discard, brw)
+	}))
+	defer upstream.Close()
+	target, _ := url.Parse(upstream.URL)
+
+	local := newStubRouter([]string{"rt-model"}, "")
+	local.serveHTTP = httputil.NewSingleHostReverseProxy(target).ServeHTTP
+	s := newTestServerWithConfig(formLoginConfig("k"), local, newStubRouter(nil, ""))
+	cookie := loginCookie(t, s, "k")
+
+	front := httptest.NewServer(s)
+	defer front.Close()
+	conn, br := dialRealtime(t, front, "/v1/realtime?intent=transcription", "Origin: http://test\r\nCookie: "+cookie.Name+"="+cookie.Value+"\r\n")
+	defer conn.Close()
+	_, _ = conn.Write(textFrame(true, update))
+	if _, payload := readServerFrame(t, br); !strings.Contains(string(payload), "hello-from-upstream") {
+		t.Errorf("first frame = %s, want the upstream's", payload)
 	}
 }

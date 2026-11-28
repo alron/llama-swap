@@ -194,11 +194,23 @@ func (sa *sessionAuth) parse(c *http.Cookie) (session, bool) {
 			s.expiry = limit
 		}
 	}
-	if !sa.now().Before(s.expiry) {
+	now := sa.now()
+	if !now.Before(s.expiry) {
+		return session{}, false
+	}
+	// A cookie is issued and renewed for at most ttl, so one with more left
+	// was issued under a longer sessionTTL. It is not known when it was last
+	// used, so it ends now rather than outlasting the lowered sessionTTL. The
+	// slack keeps a clock stepped back a little from ending every session.
+	if s.expiry.Sub(now) > sa.ttl+ttlSlack {
 		return session{}, false
 	}
 	return s, true
 }
+
+// ttlSlack is how far past ttl a cookie's expiry may lie before parse takes
+// it for one issued under a longer sessionTTL.
+const ttlSlack = time.Minute
 
 // validCookie reports whether c carries an unexpired session for one of the
 // configured keys.

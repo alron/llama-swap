@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -65,7 +67,9 @@ func TestServer_Access(t *testing.T) {
 		{"alice uses her model", "alice-key", chat("m1"), http.StatusOK},
 		{"alice uses its alias", "alice-key", chat("m1-alias"), http.StatusOK},
 		{"alice uses another model", "alice-key", chat("m2"), http.StatusForbidden},
-		{"alice opens her model's upstream page", "alice-key", httptest.NewRequest(http.MethodGet, "/upstream/m1/", nil), http.StatusOK},
+		// /upstream/ is the upstream's or peer's whole HTTP API, so it is
+		// closed to limited keys even for their own models.
+		{"alice opens her model's upstream page", "alice-key", httptest.NewRequest(http.MethodGet, "/upstream/m1/", nil), http.StatusForbidden},
 		{"alice opens another upstream page", "alice-key", httptest.NewRequest(http.MethodGet, "/upstream/m2/", nil), http.StatusForbidden},
 		{"alice calls the UI's API", "alice-key", httptest.NewRequest(http.MethodGet, "/api/version", nil), http.StatusForbidden},
 		{"alice opens the UI", "alice-key", httptest.NewRequest(http.MethodGet, "/ui/", nil), http.StatusForbidden},
@@ -164,5 +168,96 @@ auth:
 	}
 	if got := sessionRequest(httptest.NewRequest(http.MethodGet, "/api/version", nil)); got != http.StatusForbidden {
 		t.Errorf("session, /api/version: status = %d, want 403", got)
+	}
+}
+
+// TestServer_AccessOneModelPerRequest pins that a limited key's request must
+// name a single model. llama-swap routes on the first one it finds, but an
+// upstream or peer may read another: the last of repeated JSON keys, or the
+// form field rather than ?model=.
+func TestServer_AccessOneModelPerRequest(t *testing.T) {
+	s := accessServer(t, "[m1]")
+	post := func(target, body string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		return r
+	}
+
+	var form bytes.Buffer
+	mw := multipart.NewWriter(&form)
+	_ = mw.WriteField("model", "m2")
+	_ = mw.Close()
+	multipartReq := httptest.NewRequest(http.MethodPost, "/v1/audio/transcriptions?model=m1", &form)
+	multipartReq.Header.Set("Content-Type", mw.FormDataContentType())
+
+	for _, c := range []struct {
+		name string
+		req  *http.Request
+		want int
+	}{
+		{"repeated JSON model key", post("/v1/chat/completions", `{"model":"m1","model":"m2"}`), http.StatusBadRequest},
+		{"query and body disagree", post("/v1/chat/completions?model=m2", `{"model":"m1"}`), http.StatusBadRequest},
+		{"query and form field disagree", multipartReq, http.StatusBadRequest},
+		{"repeated query model", httptest.NewRequest(http.MethodGet, "/props?model=m1&model=m2", nil), http.StatusBadRequest},
+		{"the same model twice", post("/v1/chat/completions", `{"model":"m1","model":"m1"}`), http.StatusOK},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if w := serveAs(s, "alice-key", c.req); w.Code != c.want {
+				t.Errorf("status = %d, want %d; body = %q", w.Code, c.want, w.Body.String())
+			}
+		})
+	}
+}
+
+// TestServer_AccessProfilePinOnAlias pins that a grant on a model does not
+// cover a name a profile pin routes elsewhere, even when that name is one of
+// the model's aliases.
+func TestServer_AccessProfilePinOnAlias(t *testing.T) {
+	cfg, err := config.LoadConfigFromReader(strings.NewReader(`
+models:
+  small:
+    cmd: echo ${PORT}
+    aliases: [s]
+  big:
+    cmd: echo ${PORT}
+profiles:
+  night:
+    pins:
+      s: big
+auth:
+  use: [basic]
+  settings:
+    basic: {admin: admin-key, alice: alice-key}
+  access:
+    alice:
+      models: [small]
+`))
+	if err != nil {
+		t.Fatalf("LoadConfigFromReader: %v", err)
+	}
+	s := newTestServerWithConfig(cfg, newStubRouter([]string{"small", "big"}, "ok"), newStubRouter(nil, ""))
+	if _, err := s.setActiveProfile("night"); err != nil {
+		t.Fatal(err)
+	}
+	if w := serveAs(s, "alice-key", chat("small")); w.Code != http.StatusOK {
+		t.Errorf("small: status = %d, want 200", w.Code)
+	}
+	if w := serveAs(s, "alice-key", chat("s")); w.Code != http.StatusForbidden {
+		t.Errorf("s, pinned to big: status = %d, want 403", w.Code)
+	}
+}
+
+// TestServer_AuthDenyOnly pins that auth.use: [deny] denies every request
+// rather than leaving the chain empty, which would allow everything.
+func TestServer_AuthDenyOnly(t *testing.T) {
+	cfg, err := config.LoadConfigFromReader(strings.NewReader("auth:\n  use: [deny]\n"))
+	if err != nil {
+		t.Fatalf("LoadConfigFromReader: %v", err)
+	}
+	s := newTestServerWithConfig(cfg, newStubRouter(nil, ""), newStubRouter(nil, ""))
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/version", nil))
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("status = %d, want 401", w.Code)
 	}
 }

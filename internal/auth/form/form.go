@@ -70,10 +70,10 @@ func presentedKey(r *http.Request) string {
 }
 
 // headerKeyOnly reports a route that takes a key in a header but never the
-// session cookie: GET /unload acts on a plain GET, which a page on another
+// session cookie: /unload acts on a plain GET or HEAD, which a page on another
 // site or port can make a browser send. The UI unloads via POST /api/... .
 func headerKeyOnly(r *http.Request) bool {
-	return r.Method == http.MethodGet && r.URL.Path == "/unload"
+	return r.URL.Path == "/unload"
 }
 
 // Deny answers a browser with the login page, or a bare 401 for a script's

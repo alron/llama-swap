@@ -143,7 +143,7 @@ func NewPeer(cfg config.Config, logger *logmon.Monitor) (*Peer, error) {
 			// send the browser to this instance's login page, which already
 			// has a session and sends it straight back, in a loop.
 			if resp.Header.Get(swaputil.LoginRequiredHeader) != "" {
-				return fmt.Errorf("peer %s rejected the request: set peers.%s.apiKey to one of its apiKeys", peerID, peerID)
+				return fmt.Errorf("peer %s rejected the request: set peers.%s.apiKey to one of its keys", peerID, peerID)
 			}
 
 			if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {

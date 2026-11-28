@@ -1,8 +1,14 @@
 package config
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
+	"regexp"
 	"slices"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Auth handler names for auth.use.
@@ -13,7 +19,7 @@ const (
 	// it: in form mode a browser's Basic login must not count.
 	AuthForm = "form"
 	// AuthDeny may end auth.use to show that a request no handler allows is
-	// denied. That is always the case, so it changes nothing.
+	// denied, which is always the case. On its own it denies every request.
 	AuthDeny = "deny"
 )
 
@@ -34,6 +40,30 @@ type AuthConfig struct {
 	// shares these rules for the names it reports.
 	Access map[string]AccessConfig `yaml:"access"`
 }
+
+// UnmarshalYAML decodes the auth block rejecting settings it does not know.
+// The rest of the config tolerates unknown keys, but a misspelled auth setting
+// such as acess silently weakens auth.
+func (a *AuthConfig) UnmarshalYAML(node *yaml.Node) error {
+	type plain AuthConfig
+	raw, err := yaml.Marshal(node)
+	if err != nil {
+		return err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	var out plain
+	if err := dec.Decode(&out); err != nil && !errors.Is(err, io.EOF) {
+		if m := unknownField.FindStringSubmatch(err.Error()); m != nil {
+			return fmt.Errorf("auth: unknown setting %q", m[1])
+		}
+		return fmt.Errorf("auth: %w", err)
+	}
+	*a = AuthConfig(out)
+	return nil
+}
+
+var unknownField = regexp.MustCompile(`field (\S+) not found in type`)
 
 // AccessConfig is what one named key may do.
 type AccessConfig struct {
@@ -188,6 +218,11 @@ func (c Config) validateAuth() error {
 	if len(c.RequiredAPIKeys) > 0 && (len(a.Use) > 0 || len(a.Settings.Basic) > 0 || len(a.Access) > 0) {
 		return fmt.Errorf("apiKeys and auth cannot both be set; move apiKeys to auth.settings.basic and add basic to auth.use")
 	}
+	// Keys with no handler to check them would leave every request allowed,
+	// most likely by a mistake such as a misspelled or forgotten auth.use.
+	if len(a.Use) == 0 && (len(a.Settings.Basic) > 0 || len(a.Settings.Form.Keys) > 0 || len(a.Access) > 0) {
+		return fmt.Errorf("auth: keys are set but auth.use is empty, which allows every request; add basic or form to auth.use")
+	}
 	seen := map[string]bool{}
 	for i, name := range a.Use {
 		switch name {
@@ -278,9 +313,14 @@ func (a AuthConfig) AccessFor(who string) (AccessConfig, bool) {
 
 // AllowsModel reports whether the entry allows a request naming model. The
 // model's aliases count as the model, so an alias and its model compare
-// equal through cfg.
+// equal through cfg. A name a selector or profile pin routes elsewhere must be
+// listed as itself: a profile pinning an alias to another model would
+// otherwise turn a grant on the model into one on the pin's target.
 func (e AccessConfig) AllowsModel(cfg Config, model string) bool {
 	real, _ := cfg.RealModelName(model)
+	if cfg.reroutes(model) {
+		real = ""
+	}
 	for _, allowed := range e.Models {
 		if allowed == "*" || allowed == model {
 			return true
@@ -289,6 +329,20 @@ func (e AccessConfig) AllowsModel(cfg Config, model string) bool {
 			if r, _ := cfg.RealModelName(allowed); r == real {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// reroutes reports whether a selector or a profile pin answers to name, and
+// so may send a request for it to a model other than the one it names.
+func (c Config) reroutes(name string) bool {
+	if _, ok := c.Selectors[name]; ok {
+		return true
+	}
+	for _, profile := range c.Profiles {
+		if _, ok := profile.Pins[name]; ok {
+			return true
 		}
 	}
 	return false

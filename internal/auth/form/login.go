@@ -75,7 +75,12 @@ func (sa *sessionAuth) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.SetCookie(w, sa.cookie(r, sa.start(key)))
+	// A login replaces any other of this instance's sessions the browser
+	// holds. Two would leave the cookies' order deciding who it is, which
+	// matters once keys are named and some are limited.
+	issued := sa.cookie(r, sa.start(key))
+	sa.expireCookies(w, r, issued.Name)
+	http.SetCookie(w, issued)
 	redirectRelative(w, loginReturnPath(next), http.StatusSeeOther)
 }
 
@@ -87,8 +92,15 @@ func (sa *sessionAuth) handleLogout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "llama-swap: cross-origin logout rejected", http.StatusForbidden)
 		return
 	}
+	sa.expireCookies(w, r, "")
+	redirectRelative(w, "login", http.StatusSeeOther)
+}
+
+// expireCookies expires the session cookies of this instance r carries,
+// except the one named keep.
+func (sa *sessionAuth) expireCookies(w http.ResponseWriter, r *http.Request, keep string) {
 	for _, c := range r.Cookies() {
-		if _, ours := sa.byCookie[c.Name]; ours {
+		if _, ours := sa.byCookie[c.Name]; ours && c.Name != keep {
 			http.SetCookie(w, &http.Cookie{
 				Name:     c.Name,
 				Value:    "",
@@ -100,7 +112,6 @@ func (sa *sessionAuth) handleLogout(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	redirectRelative(w, "login", http.StatusSeeOther)
 }
 
 // redirectRelative sends a redirect whose Location header stays relative to
