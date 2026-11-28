@@ -944,3 +944,20 @@ func TestForm_LoginReplacesOtherSessions(t *testing.T) {
 		t.Errorf("issued %q, expired %v; want alice's issued, admin's expired, another instance's left alone", issued, expired)
 	}
 }
+
+// TestForm_ClockDriftKeepsSessions pins that an instance sharing the secret
+// whose clock runs a little behind the issuer's still accepts its cookies,
+// which would otherwise look issued under a longer sessionTTL.
+func TestForm_ClockDriftKeepsSessions(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	at := func(clock time.Time) *sessionAuth {
+		sa := sessionsFor(withSecret(formLoginConfig("secret"), strings.Repeat("s", config.MinSessionSecretLength)))
+		sa.now = func() time.Time { return clock }
+		return sa
+	}
+	issuer := at(now)
+	c := issuer.cookie(httptest.NewRequest(http.MethodPost, "/ui/login", nil), issuer.start(config.Key{Value: "secret"}))
+	if _, ok := at(now.Add(-2 * time.Minute)).parse(c); !ok {
+		t.Error("an instance two minutes behind refused the issuer's cookie")
+	}
+}

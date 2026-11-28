@@ -488,3 +488,15 @@ func BenchmarkLogMonitorWrite(b *testing.B) {
 		}
 	})
 }
+
+// TestLogMonitor_EscapesLineBreaks pins that a message carrying a line
+// break, such as a request path a client chose, is written as one line, so
+// it cannot forge a line of its own.
+func TestLogMonitor_EscapesLineBreaks(t *testing.T) {
+	m := NewWriter(io.Discard)
+	m.Infof("path %s", "/x\n[WARN] auth: rejected key addr=203.0.113.9\r")
+	got := string(m.GetHistory())
+	if strings.Count(got, "\n") != 1 || !strings.Contains(got, `/x\n[WARN] auth: rejected key addr=203.0.113.9\r`) {
+		t.Errorf("history = %q, want one line with the breaks escaped", got)
+	}
+}

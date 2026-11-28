@@ -2,9 +2,11 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 
@@ -42,17 +44,28 @@ func createAccessModelMiddleware(cfg config.Config, report auth.Reporter) chain.
 				next.ServeHTTP(w, r)
 				return
 			}
-			model, err := requestedModel(r)
+			who := auth.Who(r.Context())
+			// A realtime session names models in its events, which llama-swap
+			// reads only the first of and then relays, so it cannot hold a
+			// limited key to its models.
+			if r.URL.Path == "/v1/realtime" {
+				report.Report(r, auth.Event{Kind: auth.AccessDenied, Who: who})
+				swaputil.SendResponse(w, r, http.StatusForbidden, "forbidden: this key may only use the models auth.access lists for it, and not over /v1/realtime")
+				return
+			}
+			model, err := checkedModel(r)
 			if bodyErr := bodyTooLargeFrom(err); bodyErr != nil {
 				swaputil.SendResponse(w, r, bodyErr.status, bodyErr.message)
 				return
 			}
-			if errors.Is(err, errAmbiguousModel) {
+			var unclear *unclearModelError
+			if errors.As(err, &unclear) {
+				report.Report(r, auth.Event{Kind: auth.UnclearModel, Who: who})
 				swaputil.SendResponse(w, r, http.StatusBadRequest, "bad request: "+err.Error())
 				return
 			}
 			if err != nil || !entry.AllowsModel(cfg, model) {
-				report.Report(r, auth.Event{Kind: auth.AccessDenied, Who: auth.Who(r.Context()), Model: model})
+				report.Report(r, auth.Event{Kind: auth.AccessDenied, Who: who, Model: model})
 				swaputil.SendResponse(w, r, http.StatusForbidden, fmt.Sprintf("forbidden: this key may not use model %q", model))
 				return
 			}
@@ -61,50 +74,129 @@ func createAccessModelMiddleware(cfg config.Config, report auth.Reporter) chain.
 	}
 }
 
-// errAmbiguousModel refuses a request naming more than one model.
-var errAmbiguousModel = errors.New("the request names more than one model")
+// unclearModelError refuses a limited key's request whose model an upstream
+// or peer could read differently from llama-swap.
+type unclearModelError struct{ reason string }
 
-// requestedModel returns the model r names. llama-swap routes on the first
-// model it finds, but an upstream or peer may read another: the last of
-// repeated JSON keys, or the form field rather than ?model=. So the check
-// requires every model r carries, in its query, JSON body or form fields, to
-// be the same one.
-func requestedModel(r *http.Request) (string, error) {
+func (e *unclearModelError) Error() string { return e.reason }
+
+func unclear(reason string) error { return &unclearModelError{reason} }
+
+// checkedModel returns the one model a limited key's request names, making
+// sure whatever reads the request after llama-swap can find no other.
+//
+// llama-swap routes on the first model it reads, and forwards the request.
+// An upstream or peer parses it again, and may read a different one: the
+// last of two JSON keys, a key in another case, an object behind junk or in
+// another encoding, a form part Go skipped, or a query parameter after a
+// semicolon. So the request must be plain enough that every reading agrees:
+// one Content-Type, no Content-Encoding, a valid JSON object with exactly
+// one model key under any case, and a form body, which is rebuilt from what
+// Go parsed so nothing else reaches the upstream.
+func checkedModel(r *http.Request) (string, error) {
+	if strings.Contains(r.URL.RawQuery, ";") {
+		return "", unclear("a limited key's query may not contain ';'")
+	}
+	var names []string
+	for key, values := range r.URL.Query() {
+		if strings.EqualFold(key, "model") {
+			names = append(names, values...)
+		}
+	}
+
 	model, err := swaputil.ExtractModel(r)
 	if err != nil {
 		return "", err
 	}
-	names := map[string]bool{}
-	add := func(name string) {
-		if name != "" {
-			names[name] = true
+
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+			return "", unclear("a limited key's " + r.Method + " request may not carry a body")
 		}
-	}
-	add(model)
-	for _, name := range r.URL.Query()["model"] {
-		add(name)
-	}
-	// ExtractModel parsed a form body into r.Form, query values included.
-	for _, name := range r.Form["model"] {
-		add(name)
-	}
-	if strings.Contains(r.Header.Get("Content-Type"), "application/json") {
-		body, err := io.ReadAll(r.Body)
+	} else {
+		if len(r.Header.Values("Content-Type")) > 1 {
+			return "", unclear("a limited key's request may carry one Content-Type")
+		}
+		if enc := r.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
+			return "", unclear("a limited key's request body may not be encoded")
+		}
+		raw := r.Header.Get("Content-Type")
+		mediaType, _, err := mime.ParseMediaType(raw)
 		if err != nil {
-			return "", err
+			return "", unclear("a limited key's request needs a valid Content-Type")
 		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		gjson.ParseBytes(body).ForEach(func(key, value gjson.Result) bool {
-			if key.String() == "model" {
-				add(value.String())
+		// llama-swap picks the body format by searching the header for these
+		// names, so the parsed type must be the one it found.
+		readAsJSON := strings.Contains(raw, "application/json")
+		readAsMultipart := !readAsJSON && strings.Contains(raw, "multipart/form-data")
+		switch mediaType {
+		case "application/json":
+			bodyNames, err := jsonModels(r)
+			if err != nil {
+				return "", err
 			}
-			return true
-		})
+			names = append(names, bodyNames...)
+		case "multipart/form-data", "application/x-www-form-urlencoded":
+			if readAsJSON || readAsMultipart != (mediaType == "multipart/form-data") {
+				return "", unclear("a limited key's Content-Type must name one body format")
+			}
+			if r.MultipartForm != nil {
+				for key := range r.MultipartForm.File {
+					if strings.EqualFold(key, "model") {
+						return "", unclear("a limited key's request may not send model as a file")
+					}
+				}
+			}
+			for key, values := range r.PostForm {
+				if strings.EqualFold(key, "model") {
+					names = append(names, values...)
+				}
+			}
+			if err := swaputil.ReencodeFormBody(r); err != nil {
+				return "", err
+			}
+		default:
+			return "", unclear("a limited key's request body must be JSON or a form")
+		}
 	}
-	if len(names) > 1 {
-		return "", errAmbiguousModel
+
+	if len(names) == 0 {
+		return "", unclear("the request names no model")
+	}
+	for _, name := range names {
+		if name == "" || name != model {
+			return "", unclear("the request names more than one model")
+		}
 	}
 	return model, nil
+}
+
+// jsonModels returns the values of every top-level key of a JSON body that
+// matches model in any case, refusing a body some parser could read
+// differently: anything but one valid JSON object, or a model that is not a
+// string.
+func jsonModels(r *http.Request) ([]string, error) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, err
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	if !json.Valid(body) || !gjson.ParseBytes(body).IsObject() {
+		return nil, unclear("a limited key's request body must be one valid JSON object")
+	}
+	var names []string
+	var notString bool
+	gjson.ParseBytes(body).ForEach(func(key, value gjson.Result) bool {
+		if strings.EqualFold(key.String(), "model") {
+			names = append(names, value.String())
+			notString = notString || value.Type != gjson.String
+		}
+		return true
+	})
+	if notString {
+		return nil, unclear("the request's model must be a string")
+	}
+	return names, nil
 }
 
 // createAccessRefuseMiddleware refuses limited keys on every route that is

@@ -252,7 +252,8 @@ apiKeys:
 # - access: limits named keys; a key with an entry may only use its models,
 #   and nothing else (no web UI, /api/ or /upstream/); a key without one has
 #   full access
-#   - a limited key's request must name a single model, else a 400
+#   - a limited key's request must name a single model in a plain JSON or
+#     form body, else a 400; /upstream/ and /v1/realtime are closed to it
 #   - models: any name a client can send (model, alias, selector, profile pin,
 #     peerID/model); aliases count as their model; "*" allows every model
 # auth:

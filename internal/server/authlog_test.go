@@ -32,10 +32,10 @@ func TestServer_AuthLogEvents(t *testing.T) {
 
 	log := proxyLog(s)
 	for _, want := range []string{
-		`auth: rejected key addr=192.0.2.1 method=POST path="/v1/chat/completions"`,
-		`auth: access denied addr=192.0.2.1 key=alice model="m2" method=POST path="/v1/chat/completions"`,
-		`auth: access denied addr=192.0.2.1 key=alice method=GET path="/api/version"`,
-		`auth: refused cross-site request addr=192.0.2.1 key=alice method=POST`,
+		`auth: rejected key addr=192.0.2.1 method="POST" path="/v1/chat/completions"`,
+		`auth: access denied addr=192.0.2.1 key=alice model="m2" method="POST" path="/v1/chat/completions"`,
+		`auth: access denied addr=192.0.2.1 key=alice method="GET" path="/api/version"`,
+		`auth: refused cross-site request addr=192.0.2.1 key=alice method="POST"`,
 	} {
 		if !strings.Contains(log, want) {
 			t.Errorf("proxy log is missing %q:\n%s", want, log)
@@ -95,9 +95,9 @@ func TestServer_AuthLogFormLogins(t *testing.T) {
 
 	log := proxyLog(s)
 	for _, want := range []string{
-		`auth: login failed addr=192.0.2.1 method=POST path="/ui/login"`,
-		`auth: login addr=192.0.2.1 key=alice method=POST path="/ui/login"`,
-		`auth: logout addr=192.0.2.1 key=alice method=POST path="/ui/logout"`,
+		`auth: login failed addr=192.0.2.1 method="POST" path="/ui/login"`,
+		`auth: login addr=192.0.2.1 key=alice method="POST" path="/ui/login"`,
+		`auth: logout addr=192.0.2.1 key=alice method="POST" path="/ui/logout"`,
 	} {
 		if !strings.Contains(log, want) {
 			t.Errorf("proxy log is missing %q:\n%s", want, log)
@@ -157,4 +157,36 @@ func TestServer_ActivityRecordsKeyName(t *testing.T) {
 func withKey(r *http.Request, key string) *http.Request {
 	r.Header.Set("Authorization", "Bearer "+key)
 	return r
+}
+
+// TestServer_AuthLogLimits pins that a client cannot use an auth line to
+// write a huge line or a line of its own, and that a limited key's unclear
+// request is logged like any other refusal.
+func TestServer_AuthLogLimits(t *testing.T) {
+	s := accessServer(t, "[m1]")
+
+	r := chat("m1")
+	r.Header.Set("X-Forwarded-For", strings.Repeat("9", 100_000))
+	serveAs(s, "not-a-key", r)
+	serveAs(s, "alice-key", chat(strings.Repeat("m", 100_000)))
+	twoModels := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"m1","Model":"m2"}`))
+	twoModels.Header.Set("Content-Type", "application/json")
+	serveAs(s, "alice-key", twoModels)
+
+	for _, line := range strings.Split(proxyLog(s), "\n") {
+		if strings.Contains(line, "auth: ") && len(line) > 1000 {
+			t.Errorf("auth line of %d bytes: %.120s...", len(line), line)
+		}
+	}
+	if !strings.Contains(proxyLog(s), `auth: refused unclear model addr=192.0.2.1 key=alice method="POST"`) {
+		t.Errorf("the unclear-model refusal was not logged:\n%s", proxyLog(s))
+	}
+
+	// The request log prints the decoded path, which may hold a line break.
+	s.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/x%0A[INFO]%20Request%20forged", nil))
+	for _, line := range strings.Split(string(s.logs.HttpLogs.GetHistory()), "\n") {
+		if strings.HasPrefix(line, "[INFO] Request forged") {
+			t.Errorf("a request path forged a log line: %q", line)
+		}
+	}
 }

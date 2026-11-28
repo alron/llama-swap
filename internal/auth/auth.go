@@ -174,6 +174,9 @@ const (
 	CrossSite EventKind = "refused cross-site request"
 	// AccessDenied is a key refused something auth.access does not grant it.
 	AccessDenied EventKind = "access denied"
+	// UnclearModel is a limited key's request refused because something
+	// after llama-swap could read a different model from it.
+	UnclearModel EventKind = "refused unclear model"
 )
 
 // Event is one thing worth an audit log line. It never carries a key, only

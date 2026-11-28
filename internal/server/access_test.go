@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -200,6 +201,39 @@ func TestServer_AccessOneModelPerRequest(t *testing.T) {
 		{"query and form field disagree", multipartReq, http.StatusBadRequest},
 		{"repeated query model", httptest.NewRequest(http.MethodGet, "/props?model=m1&model=m2", nil), http.StatusBadRequest},
 		{"the same model twice", post("/v1/chat/completions", `{"model":"m1","model":"m1"}`), http.StatusOK},
+		// What a parser after llama-swap could read differently.
+		{"key in another case", post("/v1/chat/completions", `{"model":"m1","Model":"m2"}`), http.StatusBadRequest},
+		{"key in upper case", post("/v1/chat/completions", `{"model":"m1","MODEL":"m2"}`), http.StatusBadRequest},
+		{"second model null", post("/v1/chat/completions", `{"model":"m1","model":null}`), http.StatusBadRequest},
+		{"second model empty", post("/v1/chat/completions", `{"model":"m1","model":""}`), http.StatusBadRequest},
+		{"model not a string", post("/v1/chat/completions", `{"model":["m1"]}`), http.StatusBadRequest},
+		{"junk before the object", post("/v1/chat/completions", `xx{"model":"m1"} {"model":"m2"}`), http.StatusBadRequest},
+		{"two objects", post("/v1/chat/completions", `{"model":"m1"} {"model":"m2"}`), http.StatusBadRequest},
+		{"UTF-16 body", post("/v1/chat/completions", "\xff\xfe{\x00\"\x00m\x00\"\x00:\x00}\x00"), http.StatusBadRequest},
+		{"encoded body", func() *http.Request {
+			r := post("/v1/chat/completions", `{"model":"m1"}`)
+			r.Header.Set("Content-Encoding", "gzip")
+			return r
+		}(), http.StatusBadRequest},
+		{"two Content-Type headers", func() *http.Request {
+			r := post("/v1/chat/completions", `{"model":"m1"}`)
+			r.Header.Add("Content-Type", "multipart/form-data; boundary=b1")
+			return r
+		}(), http.StatusBadRequest},
+		{"multipart boundary naming JSON", func() *http.Request {
+			r := post("/v1/audio/transcriptions", "{\"model\":\"m1\"}\r\n--application/json\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nm2\r\n--application/json--\r\n")
+			r.Header.Set("Content-Type", `multipart/form-data; boundary="application/json"`)
+			return r
+		}(), http.StatusBadRequest},
+		{"model sent as a file", multipartBody(t, "/v1/audio/transcriptions?model=m1", func(mw *multipart.Writer) {
+			fw, _ := mw.CreateFormFile("model", "m")
+			_, _ = fw.Write([]byte("m2"))
+		}), http.StatusBadRequest},
+		{"query separator ;", httptest.NewRequest(http.MethodGet, "/props?model=m1&x=1;model=m2", nil), http.StatusBadRequest},
+		{"query key in another case", httptest.NewRequest(http.MethodGet, "/props?model=m1&Model=m2", nil), http.StatusBadRequest},
+		{"empty second query model", httptest.NewRequest(http.MethodGet, "/props?model=m1&model=", nil), http.StatusBadRequest},
+		{"GET with a body", httptest.NewRequest(http.MethodGet, "/props?model=m1", strings.NewReader(`{"model":"m2"}`)), http.StatusBadRequest},
+		{"plain JSON", post("/v1/chat/completions", `{"model":"m1","messages":[]}`), http.StatusOK},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if w := serveAs(s, "alice-key", c.req); w.Code != c.want {
@@ -259,5 +293,53 @@ func TestServer_AuthDenyOnly(t *testing.T) {
 	s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/version", nil))
 	if w.Code != http.StatusUnauthorized {
 		t.Errorf("status = %d, want 401", w.Code)
+	}
+}
+
+func multipartBody(t *testing.T, target string, parts func(*multipart.Writer)) *http.Request {
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	parts(mw)
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, target, &body)
+	r.Header.Set("Content-Type", mw.FormDataContentType())
+	return r
+}
+
+// TestServer_AccessRebuildsFormBodies pins that a limited key's form request
+// reaches the upstream rebuilt from what llama-swap parsed, so a part Go
+// skipped, such as one with an attachment disposition, never gets there.
+func TestServer_AccessRebuildsFormBodies(t *testing.T) {
+	s := accessServer(t, "[m1]")
+	local := s.local.(*stubRouter)
+	var forwarded string
+	local.serveHTTP = func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		forwarded = string(b)
+		_, _ = w.Write([]byte("ok"))
+	}
+
+	raw := "--b1\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nm1\r\n" +
+		"--b1\r\nContent-Disposition: attachment; name=\"model\"\r\n\r\nm2\r\n--b1--\r\n"
+	r := httptest.NewRequest(http.MethodPost, "/v1/audio/transcriptions", strings.NewReader("preamble\r\n"+raw))
+	r.Header.Set("Content-Type", "multipart/form-data; boundary=b1")
+	if w := serveAs(s, "alice-key", r); w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %q", w.Code, w.Body.String())
+	}
+	if strings.Contains(forwarded, "m2") || strings.Contains(forwarded, "preamble") || !strings.Contains(forwarded, "m1") {
+		t.Errorf("upstream got %q; want only the part llama-swap parsed", forwarded)
+	}
+}
+
+// TestServer_AccessRefusesRealtime pins that a limited key cannot open
+// /v1/realtime, whose session events name models llama-swap does not check.
+func TestServer_AccessRefusesRealtime(t *testing.T) {
+	s := accessServer(t, "[m1]")
+	r := httptest.NewRequest(http.MethodGet, "/v1/realtime?model=m1", nil)
+	if w := serveAs(s, "alice-key", r); w.Code != http.StatusForbidden {
+		t.Errorf("status = %d, want 403", w.Code)
 	}
 }

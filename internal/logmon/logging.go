@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -271,8 +272,12 @@ func (w *Monitor) log(level Level, msg string) {
 	if level < w.level {
 		return
 	}
-	w.Write(w.formatMessage(level.String(), msg))
+	w.Write(w.formatMessage(level.String(), lineBreaks.Replace(msg)))
 }
+
+// lineBreaks escapes CR and LF in a log message, so text a client sent, such
+// as a request path, cannot end the line early and forge one of its own.
+var lineBreaks = strings.NewReplacer("\r", `\r`, "\n", `\n`)
 
 func (w *Monitor) Debug(msg string) { w.log(LevelDebug, msg) }
 func (w *Monitor) Info(msg string)  { w.log(LevelInfo, msg) }

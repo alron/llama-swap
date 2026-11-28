@@ -844,7 +844,7 @@
                 },
                 "access": {
                     "type": "object",
-                    "description": "Limits named keys, by name: a key with an entry may only use the models it lists, one per request, and nothing else, such as the web UI, /api/ or /upstream/. A key without an entry has full access. Needs basic or form with named keys.",
+                    "description": "Limits named keys, by name: a key with an entry may only use the models it lists, one per request, and nothing else, such as the web UI, /api/, /upstream/ or /v1/realtime. A key without an entry has full access. Needs basic or form with named keys.",
                     "additionalProperties": {
                         "type": "object",
                         "properties": {

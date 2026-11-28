@@ -83,13 +83,14 @@ func CreateRequestContextMiddleware(cfg config.Config) chain.Middleware {
 // default, as single lines with a fixed "auth: <event>" prefix so a tool such
 // as fail2ban can match them. addr is always the connection's address; a
 // forwarded address is what the client or a proxy claims, so it is logged
-// apart from it, quoted. A key is never logged, only its name.
+// apart from it. Every value a client sent is quoted and clipped, and a key
+// is never logged, only its name.
 func authLogger(log *logmon.Monitor) auth.Reporter {
 	return func(r *http.Request, e auth.Event) {
 		var b strings.Builder
 		fmt.Fprintf(&b, "auth: %s addr=%s", e.Kind, connectionHost(r))
 		if forwarded, ok := forwardedIP(r); ok {
-			fmt.Fprintf(&b, " forwarded=%q", forwarded)
+			fmt.Fprintf(&b, " forwarded=%q", clip(forwarded))
 		}
 		if node, ok := tailcat.NodeKeyFromContext(r.Context()); ok {
 			fmt.Fprintf(&b, " tailcat=%s", node)
@@ -98,9 +99,9 @@ func authLogger(log *logmon.Monitor) auth.Reporter {
 			fmt.Fprintf(&b, " key=%s", e.Who)
 		}
 		if e.Model != "" {
-			fmt.Fprintf(&b, " model=%q", e.Model)
+			fmt.Fprintf(&b, " model=%q", clip(e.Model))
 		}
-		fmt.Fprintf(&b, " method=%s path=%q", r.Method, r.URL.Path)
+		fmt.Fprintf(&b, " method=%q path=%q", clip(r.Method), clip(r.URL.Path))
 		switch e.Kind {
 		case auth.Login, auth.Logout:
 			log.Infof("%s", b.String())
@@ -108,6 +109,16 @@ func authLogger(log *logmon.Monitor) auth.Reporter {
 			log.Warnf("%s", b.String())
 		}
 	}
+}
+
+// clip shortens a value a client sent to what an auth log line needs, so one
+// request cannot write a huge line or fill the log history.
+func clip(s string) string {
+	const max = 200
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "..."
 }
 
 // connectionHost is the host of the connection's own remote address.

@@ -145,15 +145,17 @@ Things to know:
   signed with a secret generated at startup. Set `sessionSecret` (32+
   characters, ideally `${env.*}`) to keep them across restarts. Changing it, or
   removing the key a browser logged in with, logs that browser out without
-  affecting API clients. Lowering `sessionTTL` ends the sessions issued for
-  longer than the new value. Logging out only clears that browser's cookie,
-  and logging in replaces any other session it held.
+  affecting API clients. Lowering `sessionTTL` ends sessions with more than
+  the new value left; one with less keeps it, even if it has been idle for
+  longer. Logging out only clears that browser's cookie, and logging in
+  replaces any other session it held.
 - **Each instance has its own login.** Cookies ignore the port, so instances on
   one host see each other's cookies, but each accepts only its own. Instances
   share a login only when they share both `sessionSecret` and the key. Running
   several llama-swap processes behind one address, such as behind a load
-  balancer? Give them all the same `sessionSecret`, or a browser stays logged
-  in only on the process that issued its cookie.
+  balancer? Give them all the same `sessionSecret` and `sessionTTL`, and keep
+  their clocks in sync to within a few minutes, or a browser stays logged in
+  only on the process that issued its cookie.
 - **The session only works from this instance's own pages.** Requests that a
   page on another site or port makes the browser send get a 403, and
   `/unload` always needs an API key in a header. Links from elsewhere still
@@ -216,13 +218,19 @@ Things to know:
   whatever model it picks. A name a selector or pin routes elsewhere must be
   granted by that name: a grant on a model does not cover an alias of it that
   a profile pins to another model.
-- **A request may name only one model.** A limited key's request naming two,
-  such as a repeated `model` key in the JSON body or a `?model=` that differs
-  from the body, gets a 400, since llama-swap and the upstream could read
-  different ones.
-- **`/upstream/` is closed to limited keys.** It passes requests through to
-  the upstream's, or a peer's, whole HTTP API, so it would let a key past its
-  models.
+- **A request must be plain enough to read only one way.** llama-swap checks
+  the model it reads, and the upstream or peer reads the request again. So a
+  limited key's request gets a 400 when another reader could find a
+  different model: a second `model` key in any case, a `?model=` that differs
+  from the body, a body that is not one valid JSON object or a form, an
+  encoded body, or a `;` in the query. Form bodies are rebuilt from what
+  llama-swap parsed before they are sent on.
+- **`/upstream/` and `/v1/realtime` are closed to limited keys.** `/upstream/`
+  passes requests to the upstream's, or a peer's, whole HTTP API, and a
+  realtime session names models in events llama-swap does not check.
+- **Other fields that pick a model are not checked.** Some APIs take more than
+  `model`, such as OpenRouter's `models` fallback list. For a peer like that,
+  remove the field with `peers.<id>.filters.stripParams`.
 - **Name every key or none.** A list of keys is anonymous: those keys have
   full access and `access` cannot refer to them. `apiKeys` cannot be named and
   cannot be combined with `auth`, so move the keys into `auth.settings`.
@@ -243,30 +251,28 @@ nothing, so the log line keeps its format.
 The proxy log, which reaches stdout by default, gets one line per auth event:
 
 ```
-[WARN] auth: rejected key addr=192.0.2.7 method=POST path="/v1/chat/completions"
-[WARN] auth: login failed addr=192.0.2.7 method=POST path="/ui/login"
-[INFO] auth: login addr=192.0.2.7 key=alice method=POST path="/ui/login"
-[INFO] auth: logout addr=192.0.2.7 key=alice method=POST path="/ui/logout"
-[WARN] auth: access denied addr=192.0.2.7 key=alice model="m2" method=POST path="/v1/chat/completions"
-[WARN] auth: refused cross-site request addr=192.0.2.7 key=alice method=POST path="/api/models/unload"
+[WARN] auth: rejected key addr=192.0.2.7 method="POST" path="/v1/chat/completions"
+[WARN] auth: login failed addr=192.0.2.7 method="POST" path="/ui/login"
+[INFO] auth: login addr=192.0.2.7 key=alice method="POST" path="/ui/login"
+[INFO] auth: logout addr=192.0.2.7 key=alice method="POST" path="/ui/logout"
+[WARN] auth: access denied addr=192.0.2.7 key=alice model="m2" method="POST" path="/v1/chat/completions"
+[WARN] auth: refused cross-site request addr=192.0.2.7 key=alice method="POST" path="/api/models/unload"
+[WARN] auth: refused unclear model addr=192.0.2.7 key=alice method="POST" path="/v1/chat/completions"
 ```
 
 A key itself is never logged, only its name. A request without any key is not
 logged as a failure, and neither is a browser's stale Basic login under
 `form`, which is ignored rather than rejected.
 
-To ban addresses that keep guessing keys, point fail2ban at those lines:
-
-```ini
-# /etc/fail2ban/filter.d/llama-swap.conf
-[Definition]
-failregex = auth: (?:rejected key|login failed) addr=<HOST>
-```
+Each line is one event and keeps its format, so a tool such as fail2ban can
+match the failures. Match from the start of the line: the quoted fields hold
+text clients chose, values a client sent are cut at 200 bytes, and line breaks
+in any log message are escaped.
 
 `addr` is always the address of the connection. Behind a reverse proxy that is
-the proxy, so ban from the proxy's own log there instead. A `forwarded="..."`
+the proxy, so act on the proxy's own log there instead. A `forwarded="..."`
 field shows the address an `X-Forwarded-For` or `X-Real-IP` header claims;
-anyone can send those headers, so do not ban on it unless your proxy replaces
+anyone can send those headers, so do not trust it unless your proxy replaces
 them.
 
 ## Keep the keys out of the file

@@ -384,13 +384,44 @@ func replaceRequestBody(r *http.Request, body []byte) {
 }
 
 func replaceMultipartModel(form *multipart.Form, replacement string) ([]byte, string, error) {
+	return encodeMultipart(form, map[string]string{"model": replacement})
+}
+
+// ReencodeFormBody replaces the body of a request whose form has already been
+// parsed with one encoded from what was parsed, so whatever reads the body
+// next sees exactly the fields and files llama-swap saw: no preamble, no part
+// Go skipped, no separator it would not split on. Other requests are left
+// alone.
+func ReencodeFormBody(r *http.Request) error {
+	switch {
+	case r.MultipartForm != nil:
+		form := r.MultipartForm
+		defer form.RemoveAll()
+		body, contentType, err := encodeMultipart(form, nil)
+		if err != nil {
+			return err
+		}
+		r.MultipartForm = nil
+		r.Form = nil
+		r.PostForm = nil
+		r.Header.Set("Content-Type", contentType)
+		replaceRequestBody(r, body)
+	case r.PostForm != nil:
+		replaceRequestBody(r, []byte(r.PostForm.Encode()))
+	}
+	return nil
+}
+
+// encodeMultipart encodes form as a new multipart body and returns it with
+// its Content-Type. A field named in override is written with that value.
+func encodeMultipart(form *multipart.Form, override map[string]string) ([]byte, string, error) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 
 	for key, values := range form.Value {
 		for _, value := range values {
-			if key == "model" {
-				value = replacement
+			if v, ok := override[key]; ok {
+				value = v
 			}
 			field, err := mw.CreateFormField(key)
 			if err != nil {

@@ -45,6 +45,9 @@ type AuthConfig struct {
 // The rest of the config tolerates unknown keys, but a misspelled auth setting
 // such as acess silently weakens auth.
 func (a *AuthConfig) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.MappingNode && node.Tag != "!!null" {
+		return fmt.Errorf("auth: must be a map of settings such as use and settings")
+	}
 	type plain AuthConfig
 	raw, err := yaml.Marshal(node)
 	if err != nil {
@@ -215,7 +218,7 @@ func (c Config) validateAuth() error {
 	a := c.Auth
 	// apiKeys stands in for the whole auth block, so anything else set there
 	// would be silently ignored, auth.access above all.
-	if len(c.RequiredAPIKeys) > 0 && (len(a.Use) > 0 || len(a.Settings.Basic) > 0 || len(a.Access) > 0) {
+	if len(c.RequiredAPIKeys) > 0 && (len(a.Use) > 0 || len(a.Settings.Basic) > 0 || len(a.Settings.Form.Keys) > 0 || len(a.Access) > 0) {
 		return fmt.Errorf("apiKeys and auth cannot both be set; move apiKeys to auth.settings.basic and add basic to auth.use")
 	}
 	// Keys with no handler to check them would leave every request allowed,
