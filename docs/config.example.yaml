@@ -207,6 +207,21 @@ apiKeys:
   - "${env.API_KEY_1}"
   - "${env.API_KEY_2}"
 
+# auth: how requests are authenticated, the long form of apiKeys
+# - optional, cannot be combined with apiKeys
+# - use: handlers asked about each request, in order; the first to allow a
+#   request lets it through and a request none allows is denied
+#   - default: [] (no auth, allow everything)
+#   - basic: accepts the keys in settings.basic, exactly like apiKeys
+#   - deny: may end the list for clarity; it changes nothing
+# - settings: each handler's settings; those of a handler not in use are ignored
+# auth:
+#   use: [basic, deny]
+#   settings:
+#     basic:
+#       - "${env.API_KEY_1}"
+#       - "${env.API_KEY_2}"
+
 # security: settings that control who may talk to llama-swap
 # - optional, omit the whole block to allow any origin (the legacy default)
 # - llama-swap only sends Access-Control-* headers when the request carries an

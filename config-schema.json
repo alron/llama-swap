@@ -745,7 +745,44 @@
                 "minLength": 1
             },
             "default": [],
-            "description": "Require an API key when making requests to inference endpoints. When empty, authorization will not be checked. Each key is a non-empty string."
+            "description": "Require an API key when making requests to inference endpoints. When empty, authorization will not be checked. Each key is a non-empty string. Shorthand for auth: {use: [basic], settings: {basic: <keys>}}; cannot be combined with auth."
+        },
+        "auth": {
+            "type": "object",
+            "description": "How requests are authenticated. use lists the handlers asked about each request, in order; settings holds each handler's settings. Replaces apiKeys, which cannot be set alongside it.",
+            "properties": {
+                "use": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "basic",
+                            "deny"
+                        ]
+                    },
+                    "uniqueItems": true,
+                    "default": [],
+                    "description": "Handlers asked about each request, in order. The first to allow a request lets it through, and a request none allows is denied. Empty (the default) allows every request. 'basic' accepts the keys in settings.basic. 'deny' may end the list for clarity; it changes nothing."
+                },
+                "settings": {
+                    "type": "object",
+                    "description": "Settings for each handler. Settings for a handler not in use are ignored.",
+                    "properties": {
+                        "basic": {
+                            "type": "array",
+                            "items": {
+                                "type": "string",
+                                "minLength": 1,
+                                "pattern": "^\\S+$"
+                            },
+                            "default": [],
+                            "description": "API keys the basic handler accepts, sent as Authorization: Bearer, x-api-key, or the password of HTTP Basic auth. Use ${env.VAR} to keep them out of the config."
+                        }
+                    },
+                    "additionalProperties": false
+                }
+            },
+            "additionalProperties": false
         },
         "tailcat": {
             "type": "object",

@@ -1,0 +1,153 @@
+// Package auth decides whether a request may proceed.
+//
+// Each way of authenticating is a CheckHandler in its own package under
+// internal/auth. The config's auth.use lists the handlers in effect, in the
+// order they are asked; the first to allow a request lets it through, and a
+// request none of them allows is denied. An empty list allows everything.
+//
+// Allow only answers yes or no. A handler that also needs to shape what
+// happens around that answer implements one of the optional interfaces,
+// which the chain discovers by type assertion:
+//
+//   - Denier writes the response to a request the chain denied, such as a
+//     Basic challenge or a redirect to a login page.
+//   - Admitter wraps the requests its handler allowed, to set response
+//     headers or cookies or bound the request's context.
+//   - RouteProvider registers routes the handler needs, such as a login page.
+package auth
+
+import (
+	"context"
+	"crypto/subtle"
+	"net/http"
+
+	"github.com/mostlygeek/llama-swap/internal/swaputil"
+)
+
+// CheckHandler is one way of authenticating a request.
+type CheckHandler interface {
+	// Allow reports whether r may proceed. When it may, who names what let
+	// it in, such as "session" or "api key", for the handler's Admitter and
+	// for logs; it is never a credential. A non-nil error denies r at once,
+	// without asking the handlers after this one, and a *Denial carries the
+	// status and message to answer with.
+	Allow(r *http.Request) (allowed bool, who string, err error)
+}
+
+// Denier answers a request the chain denied. The chain asks the first
+// handler in auth.use that implements it. err is the error that stopped the
+// chain, or nil when no handler allowed the request.
+type Denier interface {
+	Deny(w http.ResponseWriter, r *http.Request, err error)
+}
+
+// Admitter wraps next for the requests its own handler allowed.
+type Admitter interface {
+	Admit(next http.Handler) http.Handler
+}
+
+// RouteProvider registers routes its handler needs. They are served without
+// passing through the chain, so they must check requests themselves.
+type RouteProvider interface {
+	Routes(mux *http.ServeMux)
+}
+
+// Denial is an error that denies a request with a specific status, such as a
+// 403 for credentials sent from another site.
+type Denial struct {
+	Status  int
+	Message string
+}
+
+func (d *Denial) Error() string { return d.Message }
+
+// Chain asks its handlers, in order, whether a request may proceed.
+type Chain struct {
+	handlers []CheckHandler
+}
+
+// NewChain returns a chain asking handlers in the given order. With no
+// handlers it allows every request.
+func NewChain(handlers ...CheckHandler) *Chain {
+	return &Chain{handlers: handlers}
+}
+
+// Middleware returns next guarded by the chain.
+func (c *Chain) Middleware(next http.Handler) http.Handler {
+	if len(c.handlers) == 0 {
+		return next
+	}
+	admitted := make([]http.Handler, len(c.handlers))
+	for i, h := range c.handlers {
+		admitted[i] = next
+		if a, ok := h.(Admitter); ok {
+			admitted[i] = a.Admit(next)
+		}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for i, h := range c.handlers {
+			allowed, who, err := h.Allow(r)
+			if err != nil {
+				c.deny(w, r, err)
+				return
+			}
+			if allowed {
+				admitted[i].ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), whoKey{}, who)))
+				return
+			}
+		}
+		c.deny(w, r, nil)
+	})
+}
+
+// Routes registers the routes of every handler that has some.
+func (c *Chain) Routes(mux *http.ServeMux) {
+	for _, h := range c.handlers {
+		if p, ok := h.(RouteProvider); ok {
+			p.Routes(mux)
+		}
+	}
+}
+
+func (c *Chain) deny(w http.ResponseWriter, r *http.Request, err error) {
+	for _, h := range c.handlers {
+		if d, ok := h.(Denier); ok {
+			d.Deny(w, r, err)
+			return
+		}
+	}
+	WriteDenial(w, r, err)
+}
+
+// WriteDenial is the default answer to a denied request: a *Denial's status
+// and message, or a plain 401.
+func WriteDenial(w http.ResponseWriter, r *http.Request, err error) {
+	if d, ok := err.(*Denial); ok {
+		swaputil.SendResponse(w, r, d.Status, d.Message)
+		return
+	}
+	swaputil.SendResponse(w, r, http.StatusUnauthorized, "unauthorized: invalid or missing API key")
+}
+
+type whoKey struct{}
+
+// Who returns what the chain's handler said let the request in, or "" when
+// no chain ran or it allows everything.
+func Who(ctx context.Context) string {
+	who, _ := ctx.Value(whoKey{}).(string)
+	return who
+}
+
+// MatchKey returns the key in keys equal to provided, comparing in constant
+// time so response timing does not reveal how much of a guess was right.
+func MatchKey(keys []string, provided string) (string, bool) {
+	if provided == "" {
+		return "", false
+	}
+	for _, key := range keys {
+		if subtle.ConstantTimeCompare([]byte(provided), []byte(key)) == 1 {
+			return key, true
+		}
+	}
+	return "", false
+}

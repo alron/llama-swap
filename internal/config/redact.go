@@ -19,6 +19,13 @@ var secretKeyHints = []string{
 	"apikey", "api_key", "token", "secret", "password", "passwd", "credential", "bearer",
 }
 
+// secretPaths are credentials whose key names give nothing away, so the
+// name-based hints above miss them. Each is blanked whole, wherever the walk
+// starts.
+var secretPaths = [][]string{
+	{"auth", "settings", "basic"},
+}
+
 // secretValuePatterns match well-known credential formats wherever they land --
 // inside a cmd string, an env entry, a macro, or free-form metadata -- so a
 // secret is caught even when the key holding it looks innocent. Each pattern is
@@ -62,6 +69,10 @@ func (c Config) RedactedYAML(path string) (out string, found bool, err error) {
 	var tree any
 	if err := yaml.Unmarshal(marshaled, &tree); err != nil {
 		return "", false, fmt.Errorf("re-parsing config: %w", err)
+	}
+
+	for _, p := range secretPaths {
+		redactPath(tree, p)
 	}
 
 	node := tree
@@ -130,6 +141,21 @@ func (c Config) ConfigTopLevelKeys() []string {
 		keys = append(keys, k)
 	}
 	return keys
+}
+
+// redactPath replaces the value at keys in tree with RedactedPlaceholder, if
+// it is there.
+func redactPath(tree any, keys []string) {
+	parent, ok := navigateConfig(tree, keys[:len(keys)-1])
+	if !ok {
+		return
+	}
+	if m, ok := parent.(map[string]any); ok {
+		key := keys[len(keys)-1]
+		if _, empty := pruneEmpty(m[key]); !empty {
+			m[key] = RedactedPlaceholder
+		}
+	}
 }
 
 func navigateConfig(node any, keys []string) (any, bool) {

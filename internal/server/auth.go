@@ -2,85 +2,36 @@ package server
 
 import (
 	"net/http"
-	"net/url"
-	"strings"
 
+	"github.com/mostlygeek/llama-swap/internal/auth"
+	"github.com/mostlygeek/llama-swap/internal/auth/basic"
 	"github.com/mostlygeek/llama-swap/internal/chain"
 	"github.com/mostlygeek/llama-swap/internal/config"
 	"github.com/mostlygeek/llama-swap/internal/swaputil"
 )
 
-// CreateAuthMiddleware returns middleware that validates API keys when the
-// config declares any. It accepts the key via Authorization: Bearer,
-// Authorization: Basic (password field), or x-api-key. When no keys are
-// configured the middleware is a pass-through.
+// CreateAuthMiddleware returns middleware that lets a request through when
+// the handlers in auth.use allow it; see package auth. A config that only sets
+// apiKeys uses the basic handler with those keys, and one with neither lets
+// every request through.
 func CreateAuthMiddleware(cfg config.Config) chain.Middleware {
-	keys := cfg.RequiredAPIKeys
-	return func(next http.Handler) http.Handler {
-		if len(keys) == 0 {
-			return next
-		}
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			provided := swaputil.ExtractAPIKey(r)
-
-			valid := false
-			for _, key := range keys {
-				if provided == key {
-					valid = true
-					break
-				}
-			}
-			if !valid {
-				w.Header().Set("WWW-Authenticate", `Basic realm="llama-swap"`)
-				swaputil.SendResponse(w, r, http.StatusUnauthorized, "unauthorized: invalid or missing API key")
-				return
-			}
-			if isCrossSiteBasicAuth(r) {
-				swaputil.SendResponse(w, r, http.StatusForbidden, "forbidden: cross-site request with browser credentials")
-				return
-			}
-
-			next.ServeHTTP(w, r)
-		})
-	}
+	return newAuthChain(cfg).Middleware
 }
 
-// isCrossSiteBasicAuth reports a request that carries Basic credentials and
-// that another site started (GHSA-g4gp-qf3f-4x4w). After a user logs in through
-// the browser's Basic-auth prompt, the browser attaches those credentials to
-// every request to this host, including image loads and form posts started by
-// any other web page. CORS keeps that page from reading responses, but the
-// request still runs (unload, pause, a generation).
-//
-// Bearer and x-api-key credentials cannot be attached by another page without
-// a CORS preflight, so they are not affected, nor are non-browser clients,
-// which send neither Sec-Fetch-Site nor Origin.
-func isCrossSiteBasicAuth(r *http.Request) bool {
-	scheme, _, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !strings.EqualFold(scheme, "basic") {
-		return false
-	}
-
-	switch r.Header.Get("Sec-Fetch-Site") {
-	case "same-origin", "none":
-		return false
-	case "cross-site", "same-site":
-		// A link from another site to the UI is fine; it only renders pages.
-		if r.Method == http.MethodGet && r.Header.Get("Sec-Fetch-Mode") == "navigate" &&
-			(r.URL.Path == "/ui" || strings.HasPrefix(r.URL.Path, "/ui/")) {
-			return false
+// newAuthChain builds the handlers named in auth.use, in order, the way New
+// picks a router from routing.router.use.
+func newAuthChain(cfg config.Config) *auth.Chain {
+	a := cfg.EffectiveAuth()
+	var handlers []auth.CheckHandler
+	for _, name := range a.Use {
+		switch name {
+		case config.AuthBasic:
+			handlers = append(handlers, basic.New(a.Settings.Basic))
+		case config.AuthDeny:
+			// Every chain ends by denying what no handler allowed.
 		}
-		return true
 	}
-
-	// Browsers without Fetch Metadata: compare Origin with Host on requests
-	// that change state.
-	origin := r.Header.Get("Origin")
-	if origin == "" || r.Method == http.MethodGet || r.Method == http.MethodHead {
-		return false
-	}
-	u, err := url.Parse(origin)
-	return err != nil || !strings.EqualFold(u.Host, r.Host)
+	return auth.NewChain(handlers...)
 }
 
 // CreateRequestContextMiddleware returns middleware that extracts model and

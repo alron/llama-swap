@@ -162,3 +162,33 @@ func TestConfig_ConfigTopLevelKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestConfig_RedactedYAML_RedactsAuthKeys(t *testing.T) {
+	cfg, err := LoadConfigFromReader(strings.NewReader(`
+auth:
+  use: [basic]
+  settings:
+    basic: ["plain-key-no-known-format"]
+`))
+	if err != nil {
+		t.Fatalf("LoadConfigFromReader: %v", err)
+	}
+	for _, path := range []string{"", "auth", "auth.settings"} {
+		out, found, err := cfg.RedactedYAML(path)
+		if err != nil || !found {
+			t.Fatalf("RedactedYAML(%q): found=%v err=%v", path, found, err)
+		}
+		if strings.Contains(out, "plain-key-no-known-format") {
+			t.Errorf("RedactedYAML(%q) leaks an auth key:\n%s", path, out)
+		}
+		if !strings.Contains(out, "use:") && path != "auth.settings" {
+			t.Errorf("RedactedYAML(%q) dropped auth.use, which is not a secret:\n%s", path, out)
+		}
+	}
+
+	// Without keys there is nothing to hide, so nothing is shown.
+	cfg, _ = LoadConfigFromReader(strings.NewReader("apiKeys: [a]\n"))
+	if out, _, _ := cfg.RedactedYAML("auth"); strings.Contains(out, RedactedPlaceholder) {
+		t.Errorf("an unset auth block shows a placeholder:\n%s", out)
+	}
+}

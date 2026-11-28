@@ -1,9 +1,9 @@
 ---
 title: API keys, access control, and keeping secrets out of your config
-summary: apiKeys authentication has no per-key rate limits or user permissions; use env macros for secrets.
+summary: apiKeys (or its long form, the auth block) has no per-key rate limits or user permissions; use env macros for secrets.
 category: guides
 tags: [security, api-keys, auth, secrets, env, rate-limit, users, permissions, access-control]
-config_keys: [apiKeys, macros, peers.*.apiKey, models.*.env]
+config_keys: [apiKeys, auth, auth.use, auth.settings.basic, macros, peers.*.apiKey, models.*.env]
 updated: 2026-11-27
 ---
 
@@ -37,6 +37,22 @@ $ printf "sk-%s\n" "$(head -c 48 /dev/urandom | base64)"
 
 Multiple keys are allowed, which is how you rotate without downtime: add the
 new key, move clients over, remove the old one.
+
+`apiKeys` is shorthand for the `auth` block, which names the ways a request
+may authenticate (`use`) and holds each one's settings. This is the same
+config:
+
+```yaml
+auth:
+  use: [basic]
+  settings:
+    basic:
+      - "sk-hunter2"
+```
+
+`basic` is the only handler today. A config sets `apiKeys` or `auth`, not
+both; with both, it fails to load. Leaving `auth.use` empty allows every
+request, like an empty `apiKeys`.
 
 All keys are equivalent. llama-swap has no per-key rate limiting, user
 accounts, roles, or per-key permissions. Put a reverse proxy or API gateway in

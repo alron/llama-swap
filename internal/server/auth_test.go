@@ -58,32 +58,39 @@ func TestServer_AuthMiddleware(t *testing.T) {
 		}
 	})
 
-	cfg := config.Config{RequiredAPIKeys: []string{"secret"}}
+	// apiKeys and the auth block it is shorthand for must behave the same.
+	for name, cfg := range map[string]config.Config{
+		"apiKeys": {RequiredAPIKeys: []string{"secret"}},
+		"auth.use basic": {Auth: config.AuthConfig{
+			Use:      []string{config.AuthBasic, config.AuthDeny},
+			Settings: config.AuthSettings{Basic: []string{"secret"}},
+		}},
+	} {
+		t.Run(name+"/valid key", func(t *testing.T) {
+			mw := CreateAuthMiddleware(cfg)
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Header.Set("Authorization", "Bearer secret")
+			w := httptest.NewRecorder()
+			mw(final).ServeHTTP(w, r)
+			if w.Code != http.StatusOK {
+				t.Errorf("status = %d, want 200", w.Code)
+			}
+		})
 
-	t.Run("valid key", func(t *testing.T) {
-		mw := CreateAuthMiddleware(cfg)
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
-		r.Header.Set("Authorization", "Bearer secret")
-		w := httptest.NewRecorder()
-		mw(final).ServeHTTP(w, r)
-		if w.Code != http.StatusOK {
-			t.Errorf("status = %d, want 200", w.Code)
-		}
-	})
-
-	t.Run("invalid key", func(t *testing.T) {
-		mw := CreateAuthMiddleware(cfg)
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
-		r.Header.Set("Authorization", "Bearer wrong")
-		w := httptest.NewRecorder()
-		mw(final).ServeHTTP(w, r)
-		if w.Code != http.StatusUnauthorized {
-			t.Errorf("status = %d, want 401", w.Code)
-		}
-		if w.Header().Get("WWW-Authenticate") == "" {
-			t.Error("missing WWW-Authenticate header")
-		}
-	})
+		t.Run(name+"/invalid key", func(t *testing.T) {
+			mw := CreateAuthMiddleware(cfg)
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Header.Set("Authorization", "Bearer wrong")
+			w := httptest.NewRecorder()
+			mw(final).ServeHTTP(w, r)
+			if w.Code != http.StatusUnauthorized {
+				t.Errorf("status = %d, want 401", w.Code)
+			}
+			if w.Header().Get("WWW-Authenticate") == "" {
+				t.Error("missing WWW-Authenticate header")
+			}
+		})
+	}
 }
 
 // TestServer_CrossSiteBasicAuthRejected reproduces GHSA-g4gp-qf3f-4x4w: once a
@@ -134,42 +141,5 @@ func TestServer_CrossSiteBasicAuthRejected(t *testing.T) {
 				t.Errorf("unloadCalls = %d, want %d", got, c.wantUnload)
 			}
 		})
-	}
-}
-
-func TestServer_IsCrossSiteBasicAuth(t *testing.T) {
-	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte("user:secret"))
-	lowerBasic := "basic " + base64.StdEncoding.EncodeToString([]byte("user:secret"))
-	cases := []struct {
-		name, method, path, auth, site, mode, origin string
-		want                                         bool
-	}{
-		{"x-api-key only", "POST", "/api/models/unload", "", "cross-site", "no-cors", "https://evil.example", false},
-		{"lowercase basic scheme cross-site", "GET", "/unload", lowerBasic, "cross-site", "no-cors", "", true},
-		{"cross-site json as text/plain", "POST", "/v1/chat/completions", basic, "cross-site", "navigate", "https://evil.example", true},
-		{"cross-site link to ui", "GET", "/ui/", basic, "cross-site", "navigate", "", false},
-		{"cross-site fetch of ui", "GET", "/ui/", basic, "cross-site", "no-cors", "", true},
-		{"cross-site navigate to unload", "GET", "/unload", basic, "cross-site", "navigate", "", true},
-		{"old browser same origin", "POST", "/api/models/pause", basic, "", "", "http://localhost:8080", false},
-		{"old browser null origin", "POST", "/api/models/pause", basic, "", "", "null", true},
-		{"old browser cross-site get", "GET", "/running", basic, "", "", "https://evil.example", false},
-	}
-	for _, c := range cases {
-		r := httptest.NewRequest(c.method, "http://localhost:8080"+c.path, nil)
-		if c.auth != "" {
-			r.Header.Set("Authorization", c.auth)
-		}
-		if c.site != "" {
-			r.Header.Set("Sec-Fetch-Site", c.site)
-		}
-		if c.mode != "" {
-			r.Header.Set("Sec-Fetch-Mode", c.mode)
-		}
-		if c.origin != "" {
-			r.Header.Set("Origin", c.origin)
-		}
-		if got := isCrossSiteBasicAuth(r); got != c.want {
-			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
-		}
 	}
 }
