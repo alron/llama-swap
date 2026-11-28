@@ -757,12 +757,13 @@
                         "type": "string",
                         "enum": [
                             "basic",
+                            "form",
                             "deny"
                         ]
                     },
                     "uniqueItems": true,
                     "default": [],
-                    "description": "Handlers asked about each request, in order. The first to allow a request lets it through, and a request none allows is denied. Empty (the default) allows every request. 'basic' accepts the keys in settings.basic. 'deny' may end the list for clarity; it changes nothing."
+                    "description": "Handlers asked about each request, in order. The first to allow a request lets it through, and a request none allows is denied. Empty (the default) allows every request. 'basic' accepts the keys in settings.basic. 'form' accepts the keys in settings.form.keys from API clients and gives browsers a login page instead of the Basic dialog; it replaces basic and cannot be listed with it. 'deny' may end the list for clarity; it changes nothing."
                 },
                 "settings": {
                     "type": "object",
@@ -777,6 +778,42 @@
                             },
                             "default": [],
                             "description": "API keys the basic handler accepts, sent as Authorization: Bearer, x-api-key, or the password of HTTP Basic auth. Use ${env.VAR} to keep them out of the config."
+                        },
+                        "form": {
+                            "type": "object",
+                            "description": "Settings for the form handler, which gives browsers a login page at /ui/login instead of the Basic dialog, so password managers can fill it. The page exchanges one of the keys for a signed session cookie. A browser's Basic credentials are ignored and it never sees a Basic challenge; other sites cannot frame llama-swap's pages. API clients send keys as with basic.",
+                            "properties": {
+                                "keys": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "pattern": "^\\S+$"
+                                    },
+                                    "default": [],
+                                    "description": "API keys accepted from API clients, sent as with basic, and as the login page's password. At least one is required."
+                                },
+                                "sessionTTL": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 17280000,
+                                    "default": 604800,
+                                    "description": "How long in seconds a login lasts without being used, default 7 days. Loading a page, or a POST, PUT, PATCH or DELETE from llama-swap's own pages, renews it for a full sessionTTL, up to sessionMaxLifetime. Background GETs such as polling do not. At most 200 days; 0 means that maximum."
+                                },
+                                "sessionMaxLifetime": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 315360000,
+                                    "default": 2592000,
+                                    "description": "Cap in seconds on how long one login can be renewed, from when the browser logged in, default 30 days. 0 means no cap. Must not be shorter than sessionTTL."
+                                },
+                                "sessionSecret": {
+                                    "type": "string",
+                                    "default": "",
+                                    "description": "Secret signing sessions, at least 32 characters; use ${env.VAR}. Empty means a random secret per start, so a restart logs browsers out. Instances sharing it and a key share a login."
+                                }
+                            },
+                            "additionalProperties": false
                         }
                     },
                     "additionalProperties": false

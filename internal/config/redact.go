@@ -24,6 +24,7 @@ var secretKeyHints = []string{
 // starts.
 var secretPaths = [][]string{
 	{"auth", "settings", "basic"},
+	{"auth", "settings", "form", "keys"},
 }
 
 // secretValuePatterns match well-known credential formats wherever they land --
@@ -215,6 +216,13 @@ func redactWhole(v any) any {
 		return out
 	case nil:
 		return nil
+	case string:
+		// An unset secret hides nothing; leaving it empty lets pruneEmpty
+		// drop it rather than show a placeholder for a value never set.
+		if t == "" {
+			return ""
+		}
+		return RedactedPlaceholder
 	default:
 		return RedactedPlaceholder
 	}

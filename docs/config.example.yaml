@@ -213,6 +213,9 @@ apiKeys:
 #   request lets it through and a request none allows is denied
 #   - default: [] (no auth, allow everything)
 #   - basic: accepts the keys in settings.basic, exactly like apiKeys
+#   - form: gives browsers a login page instead of the Basic dialog, which
+#     password managers handle better; API clients send keys as with basic.
+#     It replaces basic and cannot be listed with it.
 #   - deny: may end the list for clarity; it changes nothing
 # - settings: each handler's settings; those of a handler not in use are ignored
 # auth:
@@ -221,6 +224,26 @@ apiKeys:
 #     basic:
 #       - "${env.API_KEY_1}"
 #       - "${env.API_KEY_2}"
+#
+# form login instead:
+# auth:
+#   use: [form]
+#   settings:
+#     form:
+#       # keys: accepted from API clients and as the login page's password
+#       keys:
+#         - "${env.API_KEY_1}"
+#       # sessionTTL: seconds a login lasts unused, default 604800 (7 days)
+#       # - loading a page or changing something from llama-swap's own pages
+#       #   renews it; background GETs such as polling do not
+#       # - at most 17280000 (200 days); 0 means that maximum
+#       sessionTTL: 604800
+#       # sessionMaxLifetime: cap on renewal from login, default 2592000
+#       # (30 days); 0 means no cap; must not be shorter than sessionTTL
+#       sessionMaxLifetime: 2592000
+#       # sessionSecret: signs sessions, 32+ characters
+#       # - default: a random secret per start, so a restart logs browsers out
+#       sessionSecret: "${env.LLAMA_SWAP_SESSION_SECRET}"
 
 # security: settings that control who may talk to llama-swap
 # - optional, omit the whole block to allow any origin (the legacy default)

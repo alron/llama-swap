@@ -5,6 +5,7 @@ import (
 
 	"github.com/mostlygeek/llama-swap/internal/auth"
 	"github.com/mostlygeek/llama-swap/internal/auth/basic"
+	"github.com/mostlygeek/llama-swap/internal/auth/form"
 	"github.com/mostlygeek/llama-swap/internal/chain"
 	"github.com/mostlygeek/llama-swap/internal/config"
 	"github.com/mostlygeek/llama-swap/internal/swaputil"
@@ -15,7 +16,19 @@ import (
 // apiKeys uses the basic handler with those keys, and one with neither lets
 // every request through.
 func CreateAuthMiddleware(cfg config.Config) chain.Middleware {
-	return newAuthChain(cfg).Middleware
+	return authMiddleware(newAuthChain(cfg))
+}
+
+// authMiddleware is c's middleware, which also strips llama-swap's session
+// cookies in every mode. A cookie left over from form mode is a credential
+// that upstreams and peers never need.
+func authMiddleware(c *auth.Chain) chain.Middleware {
+	return func(next http.Handler) http.Handler {
+		return c.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			form.StripSessionCookies(r.Header)
+			next.ServeHTTP(w, r)
+		}))
+	}
 }
 
 // newAuthChain builds the handlers named in auth.use, in order, the way New
@@ -27,6 +40,8 @@ func newAuthChain(cfg config.Config) *auth.Chain {
 		switch name {
 		case config.AuthBasic:
 			handlers = append(handlers, basic.New(a.Settings.Basic))
+		case config.AuthForm:
+			handlers = append(handlers, form.New(a.Settings.Form))
 		case config.AuthDeny:
 			// Every chain ends by denying what no handler allowed.
 		}

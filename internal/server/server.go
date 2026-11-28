@@ -406,7 +406,8 @@ func stripAudioAPIPrefix(r *http.Request) {
 // global CORS middleware.
 func (s *Server) routes() {
 
-	authMW := CreateAuthMiddleware(s.cfg)
+	authChain := newAuthChain(s.cfg)
+	authMW := authMiddleware(authChain)
 	modelMWs := []chain.Middleware{authMW, createContentTypeMiddleware(s.cfg.MaxRequestBodyBytes())}
 	// globalConcurrencyLimit guards the top of the inference chain; a limit of
 	// 0 (the default) means no limit, so the handler is left out of the chain
@@ -469,6 +470,9 @@ func (s *Server) routes() {
 		redirectRelative(w, "ui/", http.StatusPermanentRedirect)
 	})
 	mux.Handle("GET /ui/", chain.New(authMW).ThenFunc(s.handleUI))
+	// Routes an auth handler brings, such as form's login page. They check
+	// requests themselves.
+	authChain.Routes(mux)
 	// The browser fetches the web app manifest - and the icons it references -
 	// itself while deciding whether to offer installing the PWA, and it has no
 	// way to attach an API key to those requests. Serve them without auth so

@@ -166,22 +166,27 @@ func TestConfig_ConfigTopLevelKeys(t *testing.T) {
 func TestConfig_RedactedYAML_RedactsAuthKeys(t *testing.T) {
 	cfg, err := LoadConfigFromReader(strings.NewReader(`
 auth:
-  use: [basic]
+  use: [form]
   settings:
     basic: ["plain-key-no-known-format"]
+    form:
+      keys: ["form-key-no-known-format"]
+      sessionSecret: "session-secret-0123456789abcdefghij"
 `))
 	if err != nil {
 		t.Fatalf("LoadConfigFromReader: %v", err)
 	}
-	for _, path := range []string{"", "auth", "auth.settings"} {
+	for _, path := range []string{"", "auth", "auth.settings", "auth.settings.form"} {
 		out, found, err := cfg.RedactedYAML(path)
 		if err != nil || !found {
 			t.Fatalf("RedactedYAML(%q): found=%v err=%v", path, found, err)
 		}
-		if strings.Contains(out, "plain-key-no-known-format") {
-			t.Errorf("RedactedYAML(%q) leaks an auth key:\n%s", path, out)
+		for _, leak := range []string{"plain-key-no-known-format", "form-key-no-known-format", "session-secret-0123456789abcdefghij"} {
+			if strings.Contains(out, leak) {
+				t.Errorf("RedactedYAML(%q) leaks %q:\n%s", path, leak, out)
+			}
 		}
-		if !strings.Contains(out, "use:") && path != "auth.settings" {
+		if !strings.Contains(out, "use:") && !strings.HasPrefix(path, "auth.settings") {
 			t.Errorf("RedactedYAML(%q) dropped auth.use, which is not a secret:\n%s", path, out)
 		}
 	}
