@@ -118,6 +118,9 @@ func (c *Chain) Middleware(next http.Handler) http.Handler {
 				return
 			}
 			if allowed {
+				if rec, ok := r.Context().Value(whoRecorderKey{}).(*string); ok {
+					*rec = who
+				}
 				admitted[i].ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), whoKey{}, who)))
 				return
 			}
@@ -155,7 +158,56 @@ func WriteDenial(w http.ResponseWriter, r *http.Request, err error) {
 	swaputil.SendResponse(w, r, http.StatusUnauthorized, "unauthorized: invalid or missing API key")
 }
 
+// EventKind names something an auth handler reports for an audit log.
+type EventKind string
+
+const (
+	// KeyRejected is a request that sent a key matching none configured.
+	KeyRejected EventKind = "rejected key"
+	// LoginFailed is a login form submitted with a key matching none.
+	LoginFailed EventKind = "login failed"
+	// Login and Logout are a browser logging in and out.
+	Login  EventKind = "login"
+	Logout EventKind = "logout"
+	// CrossSite is a valid credential refused because another site or port
+	// made the browser send it.
+	CrossSite EventKind = "refused cross-site request"
+	// AccessDenied is a key refused something auth.access does not grant it.
+	AccessDenied EventKind = "access denied"
+)
+
+// Event is one thing worth an audit log line. It never carries a key, only
+// the name of one.
+type Event struct {
+	Kind EventKind
+	// Who is the name of the key involved, when it is known and named.
+	Who string
+	// Model is the model a refused request named, if any.
+	Model string
+}
+
+// Reporter receives the events of a request. A nil Reporter drops them.
+type Reporter func(r *http.Request, e Event)
+
+// Report sends e to rep, if there is one.
+func (rep Reporter) Report(r *http.Request, e Event) {
+	if rep != nil {
+		rep(r, e)
+	}
+}
+
 type whoKey struct{}
+
+type whoRecorderKey struct{}
+
+// WithWhoRecorder returns ctx with a place for the chain to record the
+// identity it lets a request in as, and a function that reads it, for
+// middleware outside the chain such as the request log. Read it after the
+// request has been served.
+func WithWhoRecorder(ctx context.Context) (context.Context, func() string) {
+	who := new(string)
+	return context.WithValue(ctx, whoRecorderKey{}, who), func() string { return *who }
+}
 
 // Who returns the identity the chain's handler let the request in as, or ""
 // for an anonymous one, when no chain ran, or when it allows everything.

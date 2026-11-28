@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mostlygeek/llama-swap/internal/auth"
 	"github.com/mostlygeek/llama-swap/internal/chain"
 	"github.com/mostlygeek/llama-swap/internal/config"
 	"github.com/mostlygeek/llama-swap/internal/logmon"
@@ -242,6 +243,8 @@ func CreateRequestLogMiddleware(httplog *logmon.Monitor) chain.Middleware {
 			// derives a cancellable child, so a request cancelled server-side
 			// is not later reported as a client that hung up.
 			r = swaputil.WithClientContext(r)
+			ctx, who := auth.WithWhoRecorder(r.Context())
+			r = r.WithContext(ctx)
 
 			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 			next.ServeHTTP(rec, r)
@@ -256,8 +259,14 @@ func CreateRequestLogMiddleware(httplog *logmon.Monitor) chain.Middleware {
 			// later. See #1029.
 			swaputil.MarkClientClosed(rec, r)
 
-			httplog.Infof("Request %s \"%s %s %s\" %d %d \"%s\" %v",
-				ip, method, path, proto, rec.status, rec.size, ua, time.Since(start))
+			// The key's name goes last, and only when there is one, so the
+			// line keeps its format for configs without named keys.
+			named := ""
+			if name := who(); name != "" {
+				named = " key=" + name
+			}
+			httplog.Infof("Request %s \"%s %s %s\" %d %d \"%s\" %v%s",
+				ip, method, path, proto, rec.status, rec.size, ua, time.Since(start), named)
 		})
 	}
 }

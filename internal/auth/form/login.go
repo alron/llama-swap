@@ -71,6 +71,7 @@ func (sa *sessionAuth) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// keys are not trimmed, which is safe: the loader rejects keys with spaces.
 	key, ok := auth.MatchKey(sa.keys, strings.TrimSpace(r.PostForm.Get("password")))
 	if !ok {
+		sa.report.Report(r, auth.Event{Kind: auth.LoginFailed})
 		renderLogin(w, http.StatusUnauthorized, loginPageData{Next: next, Error: "That API key is not valid."})
 		return
 	}
@@ -80,6 +81,7 @@ func (sa *sessionAuth) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// matters once keys are named and some are limited.
 	issued := sa.cookie(r, sa.start(key))
 	sa.expireCookies(w, r, issued.Name)
+	sa.report.Report(r, auth.Event{Kind: auth.Login, Who: key.Name})
 	http.SetCookie(w, issued)
 	redirectRelative(w, loginReturnPath(next), http.StatusSeeOther)
 }
@@ -91,6 +93,9 @@ func (sa *sessionAuth) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if !sameOriginRequest(r) {
 		http.Error(w, "llama-swap: cross-origin logout rejected", http.StatusForbidden)
 		return
+	}
+	if state, sess := sa.check(r); state != sessionNone {
+		sa.report.Report(r, auth.Event{Kind: auth.Logout, Who: sess.name})
 	}
 	sa.expireCookies(w, r, "")
 	redirectRelative(w, "login", http.StatusSeeOther)

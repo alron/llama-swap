@@ -406,9 +406,10 @@ func stripAudioAPIPrefix(r *http.Request) {
 // global CORS middleware.
 func (s *Server) routes() {
 
-	authChain := newAuthChain(s.cfg)
+	reportAuth := authLogger(s.logs.ProxyLogs)
+	authChain := newAuthChain(s.cfg, reportAuth)
 	authMW := authMiddleware(authChain)
-	modelMWs := []chain.Middleware{authMW, createContentTypeMiddleware(s.cfg.MaxRequestBodyBytes()), createAccessModelMiddleware(s.cfg)}
+	modelMWs := []chain.Middleware{authMW, createContentTypeMiddleware(s.cfg.MaxRequestBodyBytes()), createAccessModelMiddleware(s.cfg, reportAuth)}
 	// globalConcurrencyLimit guards the top of the inference chain; a limit of
 	// 0 (the default) means no limit, so the handler is left out of the chain
 	// entirely rather than wrapping every request in a no-op semaphore.
@@ -429,7 +430,7 @@ func (s *Server) routes() {
 	// know the model first. Custom endpoints also refuse keys auth.access
 	// limits to models.
 	authOnly := chain.New(authMW)
-	apiChain := authOnly.Append(createAccessRefuseMiddleware(s.cfg))
+	apiChain := authOnly.Append(createAccessRefuseMiddleware(s.cfg, reportAuth))
 
 	mux := http.NewServeMux()
 	dispatch := http.HandlerFunc(s.localPeerHandler)

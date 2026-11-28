@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mostlygeek/llama-swap/internal/auth"
 	"github.com/mostlygeek/llama-swap/internal/event"
 	"github.com/mostlygeek/llama-swap/internal/hint"
 	"github.com/mostlygeek/llama-swap/internal/logmon"
@@ -275,6 +276,13 @@ func (mp *metricsMonitor) newEntry(modelID string, task hint.Task, r *http.Reque
 			tm.Metadata = make(map[string]string)
 		}
 		tm.Metadata["selector"] = selectorID
+	}
+	// The name of the key that made the request, when it has one.
+	if who := auth.Who(r.Context()); who != "" {
+		if tm.Metadata == nil {
+			tm.Metadata = make(map[string]string)
+		}
+		tm.Metadata["key"] = who
 	}
 	return tm, upstream
 }

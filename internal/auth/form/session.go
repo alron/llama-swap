@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mostlygeek/llama-swap/internal/auth"
 	"github.com/mostlygeek/llama-swap/internal/config"
 )
 
@@ -60,6 +61,8 @@ type sessionAuth struct {
 	// maxLifetime is measured from login; 0 means no cap.
 	maxLifetime time.Duration
 	now         func() time.Time
+	// report receives logins, logouts and failed logins.
+	report auth.Reporter
 }
 
 // newSessionAuth returns the sessions for auth.settings.form, which the

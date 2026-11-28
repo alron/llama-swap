@@ -42,9 +42,9 @@ func testMiddleware(cfg config.Config) func(http.Handler) http.Handler {
 	a := cfg.EffectiveAuth()
 	switch {
 	case a.Uses(config.AuthForm):
-		return auth.NewChain(New(a.Settings.Form)).Middleware
+		return auth.NewChain(New(a.Settings.Form, nil)).Middleware
 	case a.Uses(config.AuthBasic):
-		return auth.NewChain(basic.New(a.Settings.Basic)).Middleware
+		return auth.NewChain(basic.New(a.Settings.Basic, nil)).Middleware
 	default:
 		return auth.NewChain().Middleware
 	}

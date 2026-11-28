@@ -31,7 +31,7 @@ func passThrough(next http.Handler) http.Handler { return next }
 // its entry lists. It reads the model the client named, before profiles and
 // selectors rewrite the request to the model they pick, so granting a
 // selector or a profile pin grants whatever it picks.
-func createAccessModelMiddleware(cfg config.Config) chain.Middleware {
+func createAccessModelMiddleware(cfg config.Config, report auth.Reporter) chain.Middleware {
 	if len(cfg.EffectiveAuth().Access) == 0 {
 		return passThrough
 	}
@@ -52,6 +52,7 @@ func createAccessModelMiddleware(cfg config.Config) chain.Middleware {
 				return
 			}
 			if err != nil || !entry.AllowsModel(cfg, model) {
+				report.Report(r, auth.Event{Kind: auth.AccessDenied, Who: auth.Who(r.Context()), Model: model})
 				swaputil.SendResponse(w, r, http.StatusForbidden, fmt.Sprintf("forbidden: this key may not use model %q", model))
 				return
 			}
@@ -109,13 +110,14 @@ func requestedModel(r *http.Request) (string, error) {
 // createAccessRefuseMiddleware refuses limited keys on every route that is
 // not for using a model: the web UI, the /api/ endpoints, /upstream/, logs,
 // /unload and the rest. A limited key is for an API client of its models.
-func createAccessRefuseMiddleware(cfg config.Config) chain.Middleware {
+func createAccessRefuseMiddleware(cfg config.Config, report auth.Reporter) chain.Middleware {
 	if len(cfg.EffectiveAuth().Access) == 0 {
 		return passThrough
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if _, limited := accessFor(cfg, r); limited {
+				report.Report(r, auth.Event{Kind: auth.AccessDenied, Who: auth.Who(r.Context())})
 				swaputil.SendResponse(w, r, http.StatusForbidden, "forbidden: this key may only use the models auth.access lists for it")
 				return
 			}

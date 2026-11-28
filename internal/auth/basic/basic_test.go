@@ -48,7 +48,7 @@ func TestBasic_IsCrossSiteBasicAuth(t *testing.T) {
 }
 
 func TestBasic_Handler(t *testing.T) {
-	h := New(config.KeysOf("secret"))
+	h := New(config.KeysOf("secret"), nil)
 	basicAuth := func(password string) string {
 		return "Basic " + base64.StdEncoding.EncodeToString([]byte("user:"+password))
 	}
@@ -77,7 +77,7 @@ func TestBasic_Handler(t *testing.T) {
 	}
 
 	// A named key reports its name, the identity auth.access limits.
-	named := New(config.Keys{{Name: "admin", Value: "one"}, {Name: "alice", Value: "two"}})
+	named := New(config.Keys{{Name: "admin", Value: "one"}, {Name: "alice", Value: "two"}}, nil)
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	r.Header.Set("Authorization", "Bearer two")
 	if allowed, who, err := named.Allow(r); !allowed || who != "alice" || err != nil {
@@ -95,7 +95,7 @@ func TestBasic_Handler(t *testing.T) {
 }
 
 func TestBasic_Deny(t *testing.T) {
-	h := New(config.KeysOf("secret"))
+	h := New(config.KeysOf("secret"), nil)
 
 	w := httptest.NewRecorder()
 	h.Deny(w, httptest.NewRequest(http.MethodGet, "/", nil), nil)

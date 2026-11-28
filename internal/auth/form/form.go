@@ -23,9 +23,12 @@ type Handler struct {
 	sessions *sessionAuth
 }
 
-// New returns a handler for auth.settings.form.
-func New(settings config.FormAuthSettings) *Handler {
-	return &Handler{sessions: newSessionAuth(settings)}
+// New returns a handler for auth.settings.form that sends its audit events
+// to report.
+func New(settings config.FormAuthSettings, report auth.Reporter) *Handler {
+	sessions := newSessionAuth(settings)
+	sessions.report = report
+	return &Handler{sessions: sessions}
 }
 
 var (
@@ -39,6 +42,7 @@ var (
 func (h *Handler) Allow(r *http.Request) (bool, string, error) {
 	if key, ok := auth.MatchKey(h.sessions.keys, presentedKey(r)); ok {
 		if basic.IsCrossSiteBasicAuth(r) {
+			h.sessions.report.Report(r, auth.Event{Kind: auth.CrossSite, Who: key.Name})
 			return false, "", crossSite
 		}
 		return true, key.Name, nil
@@ -52,6 +56,7 @@ func (h *Handler) Allow(r *http.Request) (bool, string, error) {
 	case sessionRefused:
 		// 403, not 401: the browser is logged in, and a 401 would send the UI
 		// back to the login page in a loop.
+		h.sessions.report.Report(r, auth.Event{Kind: auth.CrossSite, Who: sess.name})
 		return false, "", refused
 	}
 	return false, "", nil
@@ -83,6 +88,11 @@ func (h *Handler) Deny(w http.ResponseWriter, r *http.Request, err error) {
 	browser := isBrowserRequest(r)
 	if browser {
 		refuseFraming(w)
+	}
+	// A browser's Basic login is ignored here, not rejected, so a stale one
+	// cached from before form was enabled is not reported as a bad key.
+	if err == nil && presentedKey(r) != "" {
+		h.sessions.report.Report(r, auth.Event{Kind: auth.KeyRejected})
 	}
 	switch {
 	case err != nil:

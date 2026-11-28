@@ -15,12 +15,14 @@ import (
 
 // Handler allows requests that carry one of its keys.
 type Handler struct {
-	keys config.Keys
+	keys   config.Keys
+	report auth.Reporter
 }
 
-// New returns a handler accepting keys, auth.settings.basic.
-func New(keys config.Keys) *Handler {
-	return &Handler{keys: keys}
+// New returns a handler accepting keys, auth.settings.basic, that sends its
+// audit events to report.
+func New(keys config.Keys, report auth.Reporter) *Handler {
+	return &Handler{keys: keys, report: report}
 }
 
 var crossSite = &auth.Denial{Status: http.StatusForbidden, Message: "forbidden: cross-site request with browser credentials"}
@@ -34,6 +36,7 @@ func (h *Handler) Allow(r *http.Request) (bool, string, error) {
 		return false, "", nil
 	}
 	if IsCrossSiteBasicAuth(r) {
+		h.report.Report(r, auth.Event{Kind: auth.CrossSite, Who: key.Name})
 		return false, "", crossSite
 	}
 	return true, key.Name, nil
@@ -42,6 +45,9 @@ func (h *Handler) Allow(r *http.Request) (bool, string, error) {
 // Deny answers with a Basic challenge, so a browser shows its login dialog.
 func (h *Handler) Deny(w http.ResponseWriter, r *http.Request, err error) {
 	if err == nil {
+		if swaputil.ExtractAPIKey(r) != "" {
+			h.report.Report(r, auth.Event{Kind: auth.KeyRejected})
+		}
 		w.Header().Set("WWW-Authenticate", `Basic realm="llama-swap"`)
 	}
 	auth.WriteDenial(w, r, err)

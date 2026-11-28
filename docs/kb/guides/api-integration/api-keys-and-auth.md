@@ -2,7 +2,7 @@
 title: API keys, access control, and keeping secrets out of your config
 summary: apiKeys or the auth block; named keys can be limited to models with auth.access; auth.use form gives browsers a login page; no rate limits.
 category: guides
-tags: [security, api-keys, auth, secrets, env, rate-limit, users, permissions, access-control, login, password-manager, session, cookie, per-key, model-access]
+tags: [security, api-keys, auth, secrets, env, rate-limit, users, permissions, access-control, login, password-manager, session, cookie, per-key, model-access, audit, fail2ban, logging]
 config_keys: [apiKeys, auth, auth.use, auth.settings.basic, auth.access, auth.access.*.models, auth.settings.form.keys, auth.settings.form.sessionTTL, auth.settings.form.sessionMaxLifetime, auth.settings.form.sessionSecret, macros, peers.*.apiKey, models.*.env]
 updated: 2026-11-27
 ---
@@ -233,6 +233,41 @@ Things to know:
   not narrow it.
 - **With `form`, a login counts as the key used.** A limited key can log in,
   but the UI then answers 403, since the UI is not one of its models.
+
+## Seeing who made a request, and failed attempts
+
+With named keys, the HTTP request log line ends with `key=<name>`, and an
+activity row records the name in its metadata as `key`. Unnamed keys add
+nothing, so the log line keeps its format.
+
+The proxy log, which reaches stdout by default, gets one line per auth event:
+
+```
+[WARN] auth: rejected key addr=192.0.2.7 method=POST path="/v1/chat/completions"
+[WARN] auth: login failed addr=192.0.2.7 method=POST path="/ui/login"
+[INFO] auth: login addr=192.0.2.7 key=alice method=POST path="/ui/login"
+[INFO] auth: logout addr=192.0.2.7 key=alice method=POST path="/ui/logout"
+[WARN] auth: access denied addr=192.0.2.7 key=alice model="m2" method=POST path="/v1/chat/completions"
+[WARN] auth: refused cross-site request addr=192.0.2.7 key=alice method=POST path="/api/models/unload"
+```
+
+A key itself is never logged, only its name. A request without any key is not
+logged as a failure, and neither is a browser's stale Basic login under
+`form`, which is ignored rather than rejected.
+
+To ban addresses that keep guessing keys, point fail2ban at those lines:
+
+```ini
+# /etc/fail2ban/filter.d/llama-swap.conf
+[Definition]
+failregex = auth: (?:rejected key|login failed) addr=<HOST>
+```
+
+`addr` is always the address of the connection. Behind a reverse proxy that is
+the proxy, so ban from the proxy's own log there instead. A `forwarded="..."`
+field shows the address an `X-Forwarded-For` or `X-Real-IP` header claims;
+anyone can send those headers, so do not ban on it unless your proxy replaces
+them.
 
 ## Keep the keys out of the file
 

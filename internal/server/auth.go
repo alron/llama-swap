@@ -1,14 +1,19 @@
 package server
 
 import (
+	"fmt"
+	"net"
 	"net/http"
+	"strings"
 
 	"github.com/mostlygeek/llama-swap/internal/auth"
 	"github.com/mostlygeek/llama-swap/internal/auth/basic"
 	"github.com/mostlygeek/llama-swap/internal/auth/form"
 	"github.com/mostlygeek/llama-swap/internal/chain"
 	"github.com/mostlygeek/llama-swap/internal/config"
+	"github.com/mostlygeek/llama-swap/internal/logmon"
 	"github.com/mostlygeek/llama-swap/internal/swaputil"
+	"github.com/mostlygeek/llama-swap/internal/tailcat"
 )
 
 // CreateAuthMiddleware returns middleware that lets a request through when
@@ -16,7 +21,7 @@ import (
 // apiKeys uses the basic handler with those keys, and one with neither lets
 // every request through.
 func CreateAuthMiddleware(cfg config.Config) chain.Middleware {
-	return authMiddleware(newAuthChain(cfg))
+	return authMiddleware(newAuthChain(cfg, nil))
 }
 
 // authMiddleware is c's middleware, which also strips llama-swap's session
@@ -33,15 +38,15 @@ func authMiddleware(c *auth.Chain) chain.Middleware {
 
 // newAuthChain builds the handlers named in auth.use, in order, the way New
 // picks a router from routing.router.use.
-func newAuthChain(cfg config.Config) *auth.Chain {
+func newAuthChain(cfg config.Config, report auth.Reporter) *auth.Chain {
 	a := cfg.EffectiveAuth()
 	var handlers []auth.CheckHandler
 	for _, name := range a.Use {
 		switch name {
 		case config.AuthBasic:
-			handlers = append(handlers, basic.New(a.Settings.Basic))
+			handlers = append(handlers, basic.New(a.Settings.Basic, report))
 		case config.AuthForm:
-			handlers = append(handlers, form.New(a.Settings.Form))
+			handlers = append(handlers, form.New(a.Settings.Form, report))
 		case config.AuthDeny:
 			handlers = append(handlers, auth.Deny{})
 		}
@@ -72,4 +77,43 @@ func CreateRequestContextMiddleware(cfg config.Config) chain.Middleware {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// authLogger writes auth events to the proxy log, which reaches stdout by
+// default, as single lines with a fixed "auth: <event>" prefix so a tool such
+// as fail2ban can match them. addr is always the connection's address; a
+// forwarded address is what the client or a proxy claims, so it is logged
+// apart from it, quoted. A key is never logged, only its name.
+func authLogger(log *logmon.Monitor) auth.Reporter {
+	return func(r *http.Request, e auth.Event) {
+		var b strings.Builder
+		fmt.Fprintf(&b, "auth: %s addr=%s", e.Kind, connectionHost(r))
+		if forwarded, ok := forwardedIP(r); ok {
+			fmt.Fprintf(&b, " forwarded=%q", forwarded)
+		}
+		if node, ok := tailcat.NodeKeyFromContext(r.Context()); ok {
+			fmt.Fprintf(&b, " tailcat=%s", node)
+		}
+		if e.Who != "" {
+			fmt.Fprintf(&b, " key=%s", e.Who)
+		}
+		if e.Model != "" {
+			fmt.Fprintf(&b, " model=%q", e.Model)
+		}
+		fmt.Fprintf(&b, " method=%s path=%q", r.Method, r.URL.Path)
+		switch e.Kind {
+		case auth.Login, auth.Logout:
+			log.Infof("%s", b.String())
+		default:
+			log.Warnf("%s", b.String())
+		}
+	}
+}
+
+// connectionHost is the host of the connection's own remote address.
+func connectionHost(r *http.Request) string {
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
 }
