@@ -225,11 +225,15 @@ Things to know:
   from the body, a body that is not one valid JSON object or a form, an
   encoded body, or a `;` in the query. Form bodies are rebuilt from what
   llama-swap parsed before they are sent on.
-- **`/upstream/`, `/v1/realtime` and upgraded connections are closed to
-  limited keys.** `/upstream/` passes requests to the upstream's, or a
-  peer's, whole HTTP API; a realtime session names models in events
-  llama-swap does not check; and after an upgrade llama-swap sees nothing
-  more of the connection.
+- **`/upstream/` and `/v1/realtime` are closed to limited keys, and their
+  connections are not upgraded.** `/upstream/` passes requests to the
+  upstream's, or a peer's, whole HTTP API, and a realtime session names
+  models in events llama-swap does not check. An offer to upgrade the
+  connection, such as to h2c, is dropped and the request served as it is,
+  since after an upgrade llama-swap would see nothing more of it.
+- **Form names and filenames may not hold control characters.** A line break
+  decoded from such a name could start a header of its own in the part the
+  upstream reads.
 - **Other fields that pick a model are not checked.** Some APIs take more than
   `model`, such as OpenRouter's `models` fallback list. For a peer like that,
   remove the field with `peers.<id>.filters.stripParams`. A gateway that picks

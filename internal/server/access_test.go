@@ -243,12 +243,12 @@ func TestServer_AccessOneModelPerRequest(t *testing.T) {
 			r.Header.Add("Content-Encoding", "gzip")
 			return r
 		}(), http.StatusBadRequest},
-		{"upgrade on a model route", func() *http.Request {
-			r := httptest.NewRequest(http.MethodGet, "/props?model=m1", nil)
-			r.Header.Set("Connection", "Upgrade")
-			r.Header.Set("Upgrade", "h2c")
-			return r
-		}(), http.StatusForbidden},
+		{"line break in a filename", multipartBody(t, "/v1/audio/transcriptions?model=m1", func(mw *multipart.Writer) {
+			h := make(textproto.MIMEHeader)
+			h.Set("Content-Disposition", "form-data; name=\"file\"; filename*=UTF-8''a.wav%0D%0AContent-Disposition%3A%20form-data%3B%20name%3Dmodel")
+			pw, _ := mw.CreatePart(h)
+			_, _ = pw.Write([]byte("m2"))
+		}), http.StatusBadRequest},
 		{"plain JSON", post("/v1/chat/completions", `{"model":"m1","messages":[]}`), http.StatusOK},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -419,5 +419,29 @@ func TestServer_AccessRefusesRealtimeHandshake(t *testing.T) {
 	r.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
 	if w := serveAs(s, "alice-key", r); w.Code != http.StatusForbidden {
 		t.Errorf("status = %d, want 403 before any upgrade", w.Code)
+	}
+}
+
+// TestServer_AccessDropsUpgradeOffers pins that a limited key's offer to
+// upgrade the connection, which some clients make on every request, is
+// dropped and the request served, so no upgraded connection can carry
+// unchecked requests to the upstream.
+func TestServer_AccessDropsUpgradeOffers(t *testing.T) {
+	s := accessServer(t, "[m1]")
+	local := s.local.(*stubRouter)
+	var got http.Header
+	local.serveHTTP = func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		_, _ = w.Write([]byte("ok"))
+	}
+	r := chat("m1")
+	r.Header.Set("Connection", "Upgrade, HTTP2-Settings, keep-alive")
+	r.Header.Set("Upgrade", "h2c")
+	r.Header.Set("HTTP2-Settings", "AAMAAABkAAQAAP__")
+	if w := serveAs(s, "alice-key", r); w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want the request served", w.Code)
+	}
+	if got.Get("Upgrade") != "" || got.Get("HTTP2-Settings") != "" || strings.Contains(strings.ToLower(got.Get("Connection")), "upgrade") {
+		t.Errorf("upstream got Upgrade=%q HTTP2-Settings=%q Connection=%q; want the offer gone", got.Get("Upgrade"), got.Get("HTTP2-Settings"), got.Get("Connection"))
 	}
 }

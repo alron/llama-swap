@@ -1027,3 +1027,27 @@ func TestReencodeFormBody_DropsCharset(t *testing.T) {
 		t.Errorf("Content-Type = %q, want it without a charset", ct)
 	}
 }
+
+// TestReencodeFormBody_EscapesPartNames pins that a rebuilt multipart body
+// writes a file's name and type from what was parsed, so a line break a
+// client decoded into a filename (RFC 2231) or a folded Content-Type cannot
+// start a part header of its own.
+func TestReencodeFormBody_EscapesPartNames(t *testing.T) {
+	raw := "--b1\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nm1\r\n" +
+		"--b1\r\nContent-Disposition: form-data; name=\"file\"; filename*=UTF-8''a.wav%0D%0AX-Injected%3A%20yes\r\n" +
+		"Content-Type: audio/wav\r\n X-Folded: yes\r\n\r\nRIFF\r\n--b1--\r\n"
+	r := httptest.NewRequest(http.MethodPost, "/v1/audio/transcriptions", strings.NewReader(raw))
+	r.Header.Set("Content-Type", "multipart/form-data; boundary=b1")
+	if err := r.ParseMultipartForm(MaxMultiPartSize); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReencodeFormBody(r); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(r.Body)
+	for _, line := range strings.Split(string(body), "\r\n") {
+		if strings.HasPrefix(line, "X-Injected") || strings.HasPrefix(line, "X-Folded") || strings.Contains(line, " X-Folded") {
+			t.Errorf("rebuilt body has a header line from client text: %q\n%s", line, body)
+		}
+	}
+}

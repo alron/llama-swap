@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
@@ -416,8 +417,17 @@ func ReencodeFormBody(r *http.Request) error {
 	return nil
 }
 
-// quoteEscaper escapes a Content-Disposition value the way mime/multipart does.
-var quoteEscaper = strings.NewReplacer("\\", "\\\\", `"`, "\\\"")
+// filePartType returns a file part's Content-Type re-formatted from its
+// parsed form, or application/octet-stream for one that does not parse.
+func filePartType(contentType string) string {
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	if err == nil {
+		if formatted := mime.FormatMediaType(mediaType, params); formatted != "" {
+			return formatted
+		}
+	}
+	return "application/octet-stream"
+}
 
 // encodeMultipart encodes form as a new multipart body and returns it with
 // its Content-Type. A field named in override is written with that value.
@@ -444,13 +454,12 @@ func encodeMultipart(form *multipart.Form, override map[string]string) ([]byte, 
 		for _, fh := range headers {
 			// Keep the part's own Content-Type, such as image/png, which
 			// CreateFormFile would replace with application/octet-stream.
-			contentType := fh.Header.Get("Content-Type")
-			if contentType == "" {
-				contentType = "application/octet-stream"
-			}
+			// Both header values are rebuilt from what was parsed, never
+			// copied, so a decoded line break cannot start a header of its
+			// own.
 			h := make(textproto.MIMEHeader)
-			h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, quoteEscaper.Replace(key), quoteEscaper.Replace(fh.Filename)))
-			h.Set("Content-Type", contentType)
+			h.Set("Content-Disposition", multipart.FileContentDisposition(key, fh.Filename))
+			h.Set("Content-Type", filePartType(fh.Header.Get("Content-Type")))
 			part, err := mw.CreatePart(h)
 			if err != nil {
 				return nil, "", fmt.Errorf("error recreating form file %s: %w", key, err)

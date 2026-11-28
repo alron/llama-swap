@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode"
 
 	"github.com/mostlygeek/llama-swap/internal/auth"
 	"github.com/mostlygeek/llama-swap/internal/chain"
@@ -49,13 +50,16 @@ func createAccessModelMiddleware(cfg config.Config, report auth.Reporter) chain.
 			// A realtime session names models in its events, which llama-swap
 			// reads only the first of and then relays, so it cannot hold a
 			// limited key to its models.
-			// After a 101 llama-swap sees nothing more, so a client could send
-			// the upstream any request over an upgraded connection.
-			if r.URL.Path == "/v1/realtime" || len(r.Header.Values("Upgrade")) > 0 {
+			if r.URL.Path == "/v1/realtime" {
 				report.Report(r, auth.Event{Kind: auth.AccessDenied, Who: who})
-				swaputil.SendResponse(w, r, http.StatusForbidden, "forbidden: this key may only use the models auth.access lists for it, and not over /v1/realtime or an upgraded connection")
+				swaputil.SendResponse(w, r, http.StatusForbidden, "forbidden: this key may only use the models auth.access lists for it, and not over /v1/realtime")
 				return
 			}
+			// After a 101 llama-swap sees nothing more, so a client could send
+			// the upstream any request over an upgraded connection. The offer
+			// is dropped rather than refused, as a server declining it would,
+			// since some clients make it on every request.
+			dropUpgrade(r.Header)
 			model, err := checkedModel(r)
 			if bodyErr := bodyTooLargeFrom(err); bodyErr != nil {
 				swaputil.SendResponse(w, r, bodyErr.status, bodyErr.message)
@@ -154,9 +158,19 @@ func checkedModel(r *http.Request) (string, error) {
 				return "", unclear("a limited key's Content-Type must name one body format")
 			}
 			if r.MultipartForm != nil {
-				for key := range r.MultipartForm.File {
+				for key := range r.MultipartForm.Value {
+					if hasControl(key) {
+						return "", unclear("a limited key's form names may not contain control characters")
+					}
+				}
+				for key, files := range r.MultipartForm.File {
 					if strings.EqualFold(key, "model") {
 						return "", unclear("a limited key's request may not send model as a file")
+					}
+					for _, fh := range files {
+						if hasControl(key) || hasControl(fh.Filename) {
+							return "", unclear("a limited key's form names may not contain control characters")
+						}
 					}
 				}
 			}
@@ -229,4 +243,29 @@ func createAccessRefuseMiddleware(cfg config.Config, report auth.Reporter) chain
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// dropUpgrade removes an offer to upgrade the connection from h.
+func dropUpgrade(h http.Header) {
+	h.Del("Upgrade")
+	h.Del("HTTP2-Settings")
+	var kept []string
+	for _, line := range h.Values("Connection") {
+		for _, token := range strings.Split(line, ",") {
+			token = strings.TrimSpace(token)
+			if token != "" && !strings.EqualFold(token, "upgrade") && !strings.EqualFold(token, "HTTP2-Settings") {
+				kept = append(kept, token)
+			}
+		}
+	}
+	h.Del("Connection")
+	if len(kept) > 0 {
+		h.Set("Connection", strings.Join(kept, ", "))
+	}
+}
+
+// hasControl reports whether s holds a control character, such as a line
+// break decoded from an RFC 2231 name.
+func hasControl(s string) bool {
+	return strings.IndexFunc(s, unicode.IsControl) >= 0
 }
