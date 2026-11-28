@@ -1,9 +1,9 @@
 ---
 title: API keys, access control, and keeping secrets out of your config
-summary: apiKeys (or its long form, the auth block) has no per-key rate limits or user permissions; use env macros for secrets; auth.use form gives browsers a login page.
+summary: apiKeys or the auth block; named keys can be limited to models with auth.access; auth.use form gives browsers a login page; no rate limits.
 category: guides
-tags: [security, api-keys, auth, secrets, env, rate-limit, users, permissions, access-control, login, password-manager, session, cookie]
-config_keys: [apiKeys, auth, auth.use, auth.settings.basic, auth.settings.form.keys, auth.settings.form.sessionTTL, auth.settings.form.sessionMaxLifetime, auth.settings.form.sessionSecret, macros, peers.*.apiKey, models.*.env]
+tags: [security, api-keys, auth, secrets, env, rate-limit, users, permissions, access-control, login, password-manager, session, cookie, per-key, model-access]
+config_keys: [apiKeys, auth, auth.use, auth.settings.basic, auth.access, auth.access.*.models, auth.settings.form.keys, auth.settings.form.sessionTTL, auth.settings.form.sessionMaxLifetime, auth.settings.form.sessionSecret, macros, peers.*.apiKey, models.*.env]
 updated: 2026-11-27
 ---
 
@@ -54,8 +54,9 @@ auth:
 or `auth`, not both; with both, it fails to load. Leaving `auth.use` empty allows every
 request, like an empty `apiKeys`.
 
-All keys are equivalent. llama-swap has no per-key rate limiting, user
-accounts, roles, or per-key permissions. Put a reverse proxy or API gateway in
+The keys in `apiKeys` are equivalent. Named keys in the `auth` block can be
+limited to some models (see below), but llama-swap has no per-key rate
+limiting, user accounts or roles. Put a reverse proxy or API gateway in
 front of llama-swap when you need those controls.
 
 **`apiKeys` is not a substitute for a firewall.** llama-swap starts processes
@@ -175,6 +176,43 @@ Things to know:
   `X-Frame-Options: SAMEORIGIN`, replacing an upstream's own
   `X-Frame-Options`. So a dashboard cannot embed the UI or a model's page; open
   it in a tab instead.
+
+## Limiting a key to some models
+
+Name the keys, and an `access` entry limits a named key to the models it
+lists:
+
+```yaml
+auth:
+  use: [basic]               # or form
+  settings:
+    basic:
+      admin: "${env.ADMIN_KEY}"
+      alice: "${env.ALICE_KEY}"
+  access:
+    alice:
+      models: [llama, qwen-coder]
+```
+
+`admin` has no entry, so it has full access. `alice` may use `llama` and
+`qwen-coder` for inference and `/upstream/<model>/`, sees only those two in
+`/v1/models`, and gets a 403 everywhere else: the web UI, everything under
+`/api/`, `/unload`, `/logs`. Every key with an entry is API-only, for the
+models it lists; `models: ["*"]` makes an API-only key for every model.
+
+Things to know:
+
+- **Models go by any name a client can send.** A model ID, alias, selector,
+  profile pin or `peerID/model`. An alias counts as its model. A selector or
+  profile pin is checked by the name the client sent, so granting it grants
+  whatever model it picks.
+- **Name every key or none.** A list of keys is anonymous: those keys have
+  full access and `access` cannot refer to them. `apiKeys` cannot be named and
+  cannot be combined with `auth`, so move the keys into `auth.settings`.
+- **A name `access` does not know fails the config.** A typo would otherwise
+  leave the key you meant to limit with full access.
+- **With `form`, a login counts as the key used.** A limited key can log in,
+  but the UI then answers 403, since the UI is not one of its models.
 
 ## Keep the keys out of the file
 

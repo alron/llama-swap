@@ -197,3 +197,19 @@ auth:
 		t.Errorf("an unset auth block shows a placeholder:\n%s", out)
 	}
 }
+
+// TestConfig_RedactedYAML_KeepsKeyNames pins that a map of named keys keeps
+// its names, which auth.access refers to, while the keys themselves go.
+func TestConfig_RedactedYAML_KeepsKeyNames(t *testing.T) {
+	cfg, err := LoadConfigFromReader(strings.NewReader("auth:\n  use: [basic]\n  settings:\n    basic:\n      alice: named-key-no-known-format\n"))
+	if err != nil {
+		t.Fatalf("LoadConfigFromReader: %v", err)
+	}
+	out, _, err := cfg.RedactedYAML("auth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "named-key-no-known-format") || !strings.Contains(out, "alice:") {
+		t.Errorf("want alice's name kept and her key gone:\n%s", out)
+	}
+}

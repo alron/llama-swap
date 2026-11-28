@@ -63,7 +63,7 @@ func TestServer_AuthMiddleware(t *testing.T) {
 		"apiKeys": {RequiredAPIKeys: []string{"secret"}},
 		"auth.use basic": {Auth: config.AuthConfig{
 			Use:      []string{config.AuthBasic, config.AuthDeny},
-			Settings: config.AuthSettings{Basic: []string{"secret"}},
+			Settings: config.AuthSettings{Basic: config.KeysOf("secret")},
 		}},
 	} {
 		t.Run(name+"/valid key", func(t *testing.T) {

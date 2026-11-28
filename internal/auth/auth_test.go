@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/mostlygeek/llama-swap/internal/config"
 )
 
 // fakeHandler answers Allow from its fields and records whether it was asked.
@@ -137,9 +139,9 @@ func TestAuth_RoutesRegistered(t *testing.T) {
 }
 
 func TestAuth_MatchKey(t *testing.T) {
-	keys := []string{"alpha", "beta"}
-	if key, ok := MatchKey(keys, "beta"); !ok || key != "beta" {
-		t.Errorf("MatchKey(beta) = %q, %v", key, ok)
+	keys := config.Keys{{Name: "a", Value: "alpha"}, {Name: "b", Value: "beta"}}
+	if key, ok := MatchKey(keys, "beta"); !ok || key != (config.Key{Name: "b", Value: "beta"}) {
+		t.Errorf("MatchKey(beta) = %+v, %v; want the key named b", key, ok)
 	}
 	for _, provided := range []string{"", "gamma", "bet", "betaa"} {
 		if _, ok := MatchKey(keys, provided); ok {

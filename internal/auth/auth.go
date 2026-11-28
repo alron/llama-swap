@@ -14,6 +14,22 @@
 //   - Admitter wraps the requests its handler allowed, to set response
 //     headers or cookies or bound the request's context.
 //   - RouteProvider registers routes the handler needs, such as a login page.
+//
+// Allow also names the identity it let in, such as a named key, and the
+// config's auth.access limits identities by those names. Authentication (who
+// a request is, decided here) and authorization (what that identity may do,
+// decided after the request's model is known) stay separate, so a new
+// handler gets access rules without implementing any.
+//
+// Adding a handler, such as OAuth, takes:
+//
+//   - a package internal/auth/<name> with a type implementing CheckHandler,
+//     and whichever optional interfaces it needs (a login redirect is a
+//     Denier, a callback a RouteProvider, a session an Admitter);
+//   - its name and settings in config.AuthSettings, validated with the rest
+//     of auth.use, and its identities in config's AuthConfig.identities so
+//     auth.access can name them;
+//   - a case for it in the server's newAuthChain.
 package auth
 
 import (
@@ -21,16 +37,18 @@ import (
 	"crypto/subtle"
 	"net/http"
 
+	"github.com/mostlygeek/llama-swap/internal/config"
 	"github.com/mostlygeek/llama-swap/internal/swaputil"
 )
 
 // CheckHandler is one way of authenticating a request.
 type CheckHandler interface {
-	// Allow reports whether r may proceed. When it may, who names what let
-	// it in, such as "session" or "api key", for the handler's Admitter and
-	// for logs; it is never a credential. A non-nil error denies r at once,
-	// without asking the handlers after this one, and a *Denial carries the
-	// status and message to answer with.
+	// Allow reports whether r may proceed. When it may, who names the
+	// identity it authenticated, such as a key's name, or is empty for an
+	// anonymous one; it is never a credential. auth.access limits identities
+	// by these names, whichever handler reports them. A non-nil error denies
+	// r at once, without asking the handlers after this one, and a *Denial
+	// carries the status and message to answer with.
 	Allow(r *http.Request) (allowed bool, who string, err error)
 }
 
@@ -131,23 +149,24 @@ func WriteDenial(w http.ResponseWriter, r *http.Request, err error) {
 
 type whoKey struct{}
 
-// Who returns what the chain's handler said let the request in, or "" when
-// no chain ran or it allows everything.
+// Who returns the identity the chain's handler let the request in as, or ""
+// for an anonymous one, when no chain ran, or when it allows everything.
 func Who(ctx context.Context) string {
 	who, _ := ctx.Value(whoKey{}).(string)
 	return who
 }
 
-// MatchKey returns the key in keys equal to provided, comparing in constant
-// time so response timing does not reveal how much of a guess was right.
-func MatchKey(keys []string, provided string) (string, bool) {
+// MatchKey returns the key in keys whose value equals provided, comparing in
+// constant time so response timing does not reveal how much of a guess was
+// right.
+func MatchKey(keys config.Keys, provided string) (config.Key, bool) {
 	if provided == "" {
-		return "", false
+		return config.Key{}, false
 	}
 	for _, key := range keys {
-		if subtle.ConstantTimeCompare([]byte(provided), []byte(key)) == 1 {
+		if subtle.ConstantTimeCompare([]byte(provided), []byte(key.Value)) == 1 {
 			return key, true
 		}
 	}
-	return "", false
+	return config.Key{}, false
 }

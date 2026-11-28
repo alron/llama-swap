@@ -144,8 +144,8 @@ func (c Config) ConfigTopLevelKeys() []string {
 	return keys
 }
 
-// redactPath replaces the value at keys in tree with RedactedPlaceholder, if
-// it is there.
+// redactPath blanks the value at keys in tree, if it is there. A map of
+// named keys keeps its names, which are not secret.
 func redactPath(tree any, keys []string) {
 	parent, ok := navigateConfig(tree, keys[:len(keys)-1])
 	if !ok {
@@ -154,7 +154,7 @@ func redactPath(tree any, keys []string) {
 	if m, ok := parent.(map[string]any); ok {
 		key := keys[len(keys)-1]
 		if _, empty := pruneEmpty(m[key]); !empty {
-			m[key] = RedactedPlaceholder
+			m[key] = redactWhole(m[key])
 		}
 	}
 }

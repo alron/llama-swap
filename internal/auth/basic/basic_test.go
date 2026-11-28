@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/mostlygeek/llama-swap/internal/auth"
+	"github.com/mostlygeek/llama-swap/internal/config"
 )
 
 func TestBasic_IsCrossSiteBasicAuth(t *testing.T) {
@@ -47,7 +48,7 @@ func TestBasic_IsCrossSiteBasicAuth(t *testing.T) {
 }
 
 func TestBasic_Handler(t *testing.T) {
-	h := New([]string{"secret"})
+	h := New(config.KeysOf("secret"))
 	basicAuth := func(password string) string {
 		return "Basic " + base64.StdEncoding.EncodeToString([]byte("user:"+password))
 	}
@@ -70,13 +71,21 @@ func TestBasic_Handler(t *testing.T) {
 		if allowed != c.want || err != nil {
 			t.Errorf("%s: allowed = %v, err = %v; want %v", c.name, allowed, err, c.want)
 		}
-		if allowed && who == "" {
-			t.Errorf("%s: no who for an allowed request", c.name)
+		if who != "" {
+			t.Errorf("%s: who = %q for an unnamed key, want empty", c.name, who)
 		}
 	}
 
+	// A named key reports its name, the identity auth.access limits.
+	named := New(config.Keys{{Name: "admin", Value: "one"}, {Name: "alice", Value: "two"}})
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	r.Header.Set("Authorization", "Bearer two")
+	if allowed, who, err := named.Allow(r); !allowed || who != "alice" || err != nil {
+		t.Errorf("named key: allowed = %v, who = %q, err = %v; want alice", allowed, who, err)
+	}
+
 	// A valid Basic login on a request another site started is refused.
-	r := httptest.NewRequest(http.MethodPost, "/api/models/unload", nil)
+	r = httptest.NewRequest(http.MethodPost, "/api/models/unload", nil)
 	r.Header.Set("Authorization", basicAuth("secret"))
 	r.Header.Set("Sec-Fetch-Site", "cross-site")
 	allowed, _, err := h.Allow(r)
@@ -86,7 +95,7 @@ func TestBasic_Handler(t *testing.T) {
 }
 
 func TestBasic_Deny(t *testing.T) {
-	h := New([]string{"secret"})
+	h := New(config.KeysOf("secret"))
 
 	w := httptest.NewRecorder()
 	h.Deny(w, httptest.NewRequest(http.MethodGet, "/", nil), nil)

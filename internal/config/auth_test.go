@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"gopkg.in/yaml.v3"
 )
 
 func TestConfig_Auth(t *testing.T) {
@@ -13,7 +14,7 @@ func TestConfig_Auth(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, AuthConfig{
 			Use:      []string{AuthBasic},
-			Settings: AuthSettings{Basic: []string{"alpha", "beta"}},
+			Settings: AuthSettings{Basic: KeysOf("alpha", "beta")},
 		}, cfg.EffectiveAuth())
 	})
 
@@ -28,7 +29,7 @@ auth:
 		assert.NoError(t, err)
 		a := cfg.EffectiveAuth()
 		assert.Equal(t, []string{"basic", "deny"}, a.Use)
-		assert.Equal(t, []string{"from-env", "other"}, a.Settings.Basic)
+		assert.Equal(t, KeysOf("from-env", "other"), a.Settings.Basic)
 		assert.True(t, a.Uses(AuthBasic))
 	})
 
@@ -116,4 +117,98 @@ func TestConfig_FormAuthRejected(t *testing.T) {
 	// pass on their own.
 	_, err := LoadConfigFromReader(strings.NewReader("auth:\n  use: [basic]\n  settings:\n    basic: [k1]\n    form:\n      sessionTTL: -1\n"))
 	assert.NoError(t, err)
+}
+
+// TestConfig_NamedKeys pins the two ways to write a key list: a plain list
+// of anonymous keys, or a map of names to keys, whose names auth handlers
+// report as identities.
+func TestConfig_NamedKeys(t *testing.T) {
+	cfg, err := LoadConfigFromReader(strings.NewReader("auth:\n  use: [basic]\n  settings:\n    basic:\n      admin: one\n      alice: two\n"))
+	assert.NoError(t, err)
+	assert.ElementsMatch(t, Keys{{Name: "admin", Value: "one"}, {Name: "alice", Value: "two"}}, cfg.EffectiveAuth().Settings.Basic)
+	assert.Equal(t, map[string]bool{"admin": true, "alice": true}, cfg.EffectiveAuth().Settings.Basic.Names())
+
+	// Written back the same way, so config dumps show what was configured.
+	for _, keys := range []Keys{KeysOf("one", "two"), {{Name: "admin", Value: "one"}}} {
+		out, err := yaml.Marshal(keys)
+		assert.NoError(t, err)
+		var back Keys
+		assert.NoError(t, yaml.Unmarshal(out, &back))
+		assert.Equal(t, keys, back, "round trip of\n%s", out)
+	}
+
+	for name, c := range map[string]struct{ yaml, want string }{
+		"same key twice":    {"auth:\n  use: [basic]\n  settings:\n    basic:\n      admin: one\n      alice: one\n", "the same key is listed twice"},
+		"name with a space": {"auth:\n  use: [basic]\n  settings:\n    basic:\n      \"al ice\": one\n", "key name cannot contain whitespace"},
+		"not a list or map": {"auth:\n  use: [basic]\n  settings:\n    basic: one\n", "a list of keys or a map of names to keys"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := LoadConfigFromReader(strings.NewReader(c.yaml))
+			if assert.Error(t, err) {
+				assert.Contains(t, err.Error(), c.want)
+			}
+		})
+	}
+}
+
+// accessConfig returns a config with models m1 (alias m1-alias) and m2, a
+// selector, a peer, named basic keys admin and alice, and accessYAML under
+// auth.
+func accessConfig(accessYAML string) string {
+	return `
+models:
+  m1:
+    cmd: echo ${PORT}
+    aliases: [m1-alias]
+  m2:
+    cmd: echo ${PORT}
+selectors:
+  fast:
+    strategy: warm
+    targets: [m1, m2]
+peers:
+  remote:
+    proxy: http://10.0.0.5:8080
+    models: [big]
+auth:
+  use: [basic]
+  settings:
+    basic:
+      admin: one
+      alice: two
+` + accessYAML
+}
+
+func TestConfig_Access(t *testing.T) {
+	cfg, err := LoadConfigFromReader(strings.NewReader(accessConfig("  access:\n    alice:\n      models: [m1, fast, remote/big]\n")))
+	if !assert.NoError(t, err) {
+		return
+	}
+	a := cfg.EffectiveAuth()
+	entry, limited := a.AccessFor("alice")
+	assert.True(t, limited)
+	_, adminLimited := a.AccessFor("admin")
+	assert.False(t, adminLimited, "a key without an entry has full access")
+	_, anonLimited := a.AccessFor("")
+	assert.False(t, anonLimited, "an unnamed key has full access")
+
+	for model, want := range map[string]bool{"m1": true, "m1-alias": true, "fast": true, "remote/big": true, "m2": false, "": false} {
+		assert.Equal(t, want, entry.AllowsModel(cfg, model), "AllowsModel(%q)", model)
+	}
+	assert.True(t, AccessConfig{Models: []string{"*"}}.AllowsModel(cfg, "m2"))
+
+	for name, c := range map[string]struct{ yaml, want string }{
+		"unknown name":  {accessConfig("  access:\n    alcie:\n      models: [m1]\n"), `no key named "alcie" in auth.settings.basic`},
+		"no models":     {accessConfig("  access:\n    alice:\n      models: []\n"), "list at least one model"},
+		"unknown model": {accessConfig("  access:\n    alice:\n      models: [m3]\n"), `unknown model "m3"`},
+		"unnamed keys":  {"apiKeys: [one]\nauth:\n  access:\n    alice:\n      models: [m1]\n", "apiKeys and auth cannot both be set"},
+		"no handler":    {"auth:\n  access:\n    alice:\n      models: [m1]\n", "needs auth.use basic or form"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := LoadConfigFromReader(strings.NewReader(c.yaml))
+			if assert.Error(t, err) {
+				assert.Contains(t, err.Error(), c.want)
+			}
+		})
+	}
 }

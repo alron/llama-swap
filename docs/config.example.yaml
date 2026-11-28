@@ -244,6 +244,22 @@ apiKeys:
 #       # sessionSecret: signs sessions, 32+ characters
 #       # - default: a random secret per start, so a restart logs browsers out
 #       sessionSecret: "${env.LLAMA_SWAP_SESSION_SECRET}"
+#
+# named keys, some limited to models:
+# - basic and form keys may be a map of names to keys instead of a list
+# - access: limits named keys; a key with an entry may only use its models,
+#   and nothing else (no web UI, no /api/); a key without one has full access
+#   - models: any name a client can send (model, alias, selector, profile pin,
+#     peerID/model); aliases count as their model; "*" allows every model
+# auth:
+#   use: [basic]
+#   settings:
+#     basic:
+#       admin: "${env.ADMIN_KEY}"
+#       alice: "${env.ALICE_KEY}"
+#   access:
+#     alice:
+#       models: [llama, qwen-coder]
 
 # security: settings that control who may talk to llama-swap
 # - optional, omit the whole block to allow any origin (the legacy default)

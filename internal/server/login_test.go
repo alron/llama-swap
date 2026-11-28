@@ -21,7 +21,7 @@ func formLoginConfig(keys ...string) config.Config {
 	ttl := 3600
 	return config.Config{Auth: config.AuthConfig{
 		Use:      []string{config.AuthForm},
-		Settings: config.AuthSettings{Form: config.FormAuthSettings{Keys: keys, SessionTTL: &ttl}},
+		Settings: config.AuthSettings{Form: config.FormAuthSettings{Keys: config.KeysOf(keys...), SessionTTL: &ttl}},
 	}}
 }
 

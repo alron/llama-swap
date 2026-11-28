@@ -770,28 +770,52 @@
                     "description": "Settings for each handler. Settings for a handler not in use are ignored.",
                     "properties": {
                         "basic": {
-                            "type": "array",
-                            "items": {
-                                "type": "string",
-                                "minLength": 1,
-                                "pattern": "^\\S+$"
-                            },
+                            "oneOf": [
+                                {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "pattern": "^\\S+$"
+                                    }
+                                },
+                                {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "pattern": "^\\S+$"
+                                    }
+                                }
+                            ],
                             "default": [],
-                            "description": "API keys the basic handler accepts, sent as Authorization: Bearer, x-api-key, or the password of HTTP Basic auth. Use ${env.VAR} to keep them out of the config."
+                            "description": "API keys the basic handler accepts, sent as Authorization: Bearer, x-api-key, or the password of HTTP Basic auth. A list of keys, or a map of names to keys: a named key can be limited with auth.access. Use ${env.VAR} to keep them out of the config."
                         },
                         "form": {
                             "type": "object",
                             "description": "Settings for the form handler, which gives browsers a login page at /ui/login instead of the Basic dialog, so password managers can fill it. The page exchanges one of the keys for a signed session cookie. A browser's Basic credentials are ignored and it never sees a Basic challenge; other sites cannot frame llama-swap's pages. API clients send keys as with basic.",
                             "properties": {
                                 "keys": {
-                                    "type": "array",
-                                    "items": {
-                                        "type": "string",
-                                        "minLength": 1,
-                                        "pattern": "^\\S+$"
-                                    },
+                                    "oneOf": [
+                                        {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "pattern": "^\\S+$"
+                                            }
+                                        },
+                                        {
+                                            "type": "object",
+                                            "additionalProperties": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "pattern": "^\\S+$"
+                                            }
+                                        }
+                                    ],
                                     "default": [],
-                                    "description": "API keys accepted from API clients, sent as with basic, and as the login page's password. At least one is required."
+                                    "description": "API keys accepted from API clients, sent as with basic, and as the login page's password. A list of keys, or a map of names to keys: a named key can be limited with auth.access, and a login with it counts as that name. At least one is required."
                                 },
                                 "sessionTTL": {
                                     "type": "integer",
@@ -817,6 +841,28 @@
                         }
                     },
                     "additionalProperties": false
+                },
+                "access": {
+                    "type": "object",
+                    "description": "Limits named keys, by name: a key with an entry may only use the models it lists, and nothing else, such as the web UI or the /api/ endpoints. A key without an entry has full access. Needs basic or form with named keys.",
+                    "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                            "models": {
+                                "type": "array",
+                                "minItems": 1,
+                                "items": {
+                                    "type": "string",
+                                    "minLength": 1
+                                },
+                                "description": "Models the key may use, by any name a client can send: a model ID, alias, selector, profile pin or peer model (peerID/model). A model's aliases count as the model. \"*\" allows every model."
+                            }
+                        },
+                        "required": [
+                            "models"
+                        ],
+                        "additionalProperties": false
+                    }
                 }
             },
             "additionalProperties": false

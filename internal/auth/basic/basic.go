@@ -9,31 +9,34 @@ import (
 	"strings"
 
 	"github.com/mostlygeek/llama-swap/internal/auth"
+	"github.com/mostlygeek/llama-swap/internal/config"
 	"github.com/mostlygeek/llama-swap/internal/swaputil"
 )
 
 // Handler allows requests that carry one of its keys.
 type Handler struct {
-	keys []string
+	keys config.Keys
 }
 
 // New returns a handler accepting keys, auth.settings.basic.
-func New(keys []string) *Handler {
+func New(keys config.Keys) *Handler {
 	return &Handler{keys: keys}
 }
 
 var crossSite = &auth.Denial{Status: http.StatusForbidden, Message: "forbidden: cross-site request with browser credentials"}
 
-// Allow allows a request carrying one of the keys, unless the key came in a
-// browser's Basic login on a request another site started.
+// Allow allows a request carrying one of the keys, as that key's name,
+// unless the key came in a browser's Basic login on a request another site
+// started.
 func (h *Handler) Allow(r *http.Request) (bool, string, error) {
-	if _, ok := auth.MatchKey(h.keys, swaputil.ExtractAPIKey(r)); !ok {
+	key, ok := auth.MatchKey(h.keys, swaputil.ExtractAPIKey(r))
+	if !ok {
 		return false, "", nil
 	}
 	if IsCrossSiteBasicAuth(r) {
 		return false, "", crossSite
 	}
-	return true, "api key", nil
+	return true, key.Name, nil
 }
 
 // Deny answers with a Basic challenge, so a browser shows its login dialog.

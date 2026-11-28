@@ -408,7 +408,7 @@ func (s *Server) routes() {
 
 	authChain := newAuthChain(s.cfg)
 	authMW := authMiddleware(authChain)
-	modelMWs := []chain.Middleware{authMW, createContentTypeMiddleware(s.cfg.MaxRequestBodyBytes())}
+	modelMWs := []chain.Middleware{authMW, createContentTypeMiddleware(s.cfg.MaxRequestBodyBytes()), createAccessModelMiddleware(s.cfg)}
 	// globalConcurrencyLimit guards the top of the inference chain; a limit of
 	// 0 (the default) means no limit, so the handler is left out of the chain
 	// entirely rather than wrapping every request in a no-op semaphore.
@@ -425,8 +425,11 @@ func (s *Server) routes() {
 		CreateMetricsMiddleware(s.metrics, s.cfg),
 	)
 	modelChain := chain.New(modelMWs...)
-	// Custom endpoints only need auth.
-	apiChain := chain.New(authMW)
+	// authOnly is for routes that check auth.access themselves, or need to
+	// know the model first. Custom endpoints also refuse keys auth.access
+	// limits to models.
+	authOnly := chain.New(authMW)
+	apiChain := authOnly.Append(createAccessRefuseMiddleware(s.cfg))
 
 	mux := http.NewServeMux()
 	dispatch := http.HandlerFunc(s.localPeerHandler)
@@ -452,8 +455,8 @@ func (s *Server) routes() {
 	}
 
 	// llama-swap API + custom endpoints.
-	mux.Handle("GET /v1/models", apiChain.ThenFunc(s.handleListModels))
-	mux.Handle("GET /models", apiChain.ThenFunc(s.handleListModels))
+	mux.Handle("GET /v1/models", authOnly.ThenFunc(s.handleListModels))
+	mux.Handle("GET /models", authOnly.ThenFunc(s.handleListModels))
 	mux.Handle("GET /logs", apiChain.ThenFunc(s.handleLogs))
 	mux.Handle("GET /logs/stream", apiChain.ThenFunc(s.handleLogStream))
 	mux.Handle("GET /logs/stream/{logMonitorID...}", apiChain.ThenFunc(s.handleLogStream))
@@ -469,7 +472,7 @@ func (s *Server) routes() {
 	mux.HandleFunc("/ui", func(w http.ResponseWriter, r *http.Request) {
 		redirectRelative(w, "ui/", http.StatusPermanentRedirect)
 	})
-	mux.Handle("GET /ui/", chain.New(authMW).ThenFunc(s.handleUI))
+	mux.Handle("GET /ui/", apiChain.ThenFunc(s.handleUI))
 	// Routes an auth handler brings, such as form's login page. They check
 	// requests themselves.
 	authChain.Routes(mux)
@@ -496,7 +499,8 @@ func (s *Server) routes() {
 
 	// Upstream passthrough. Meter only the model-dispatched endpoints that can
 	// produce token usage/timings.
-	upstreamChain := apiChain.Append(
+	upstreamChain := authOnly.Append(
+		createAccessModelMiddleware(s.cfg),
 		CreateProfileMiddleware(s),
 		CreateUpstreamInflightMiddleware(s.inflight, s.cfg),
 		CreateMetricsMiddleware(s.metrics, s.cfg),

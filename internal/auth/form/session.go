@@ -53,9 +53,9 @@ var processSessionSecret = func() []byte {
 // and maxLifetime caps how long one login can last in total.
 type sessionAuth struct {
 	secret []byte
-	keys   []string
+	keys   config.Keys
 	// byCookie maps each key's cookie name back to the key.
-	byCookie map[string]string
+	byCookie map[string]config.Key
 	ttl      time.Duration
 	// maxLifetime is measured from login; 0 means no cap.
 	maxLifetime time.Duration
@@ -68,7 +68,7 @@ func newSessionAuth(settings config.FormAuthSettings) *sessionAuth {
 	sa := &sessionAuth{
 		secret:      processSessionSecret,
 		keys:        settings.Keys,
-		byCookie:    make(map[string]string, len(settings.Keys)),
+		byCookie:    make(map[string]config.Key, len(settings.Keys)),
 		ttl:         time.Duration(settings.EffectiveSessionTTL()) * time.Second,
 		maxLifetime: time.Duration(settings.EffectiveSessionMaxLifetime()) * time.Second,
 		now:         time.Now,
@@ -77,7 +77,7 @@ func newSessionAuth(settings config.FormAuthSettings) *sessionAuth {
 		sa.secret = []byte(settings.SessionSecret)
 	}
 	for _, key := range settings.Keys {
-		sa.byCookie[sa.cookieName(key)] = key
+		sa.byCookie[sa.cookieName(key.Value)] = key
 	}
 	return sa
 }
@@ -97,7 +97,10 @@ func (sa *sessionAuth) cookieName(key string) string {
 
 // session is a login read from, or written to, a session cookie.
 type session struct {
-	key string
+	// key is the API key the browser logged in with, and name its name in
+	// the config, the identity the session stands for.
+	key  string
+	name string
 	// login is when the browser logged in. Renewal never moves it, so the
 	// lifetime cap is measured from here.
 	login  time.Time
@@ -118,9 +121,9 @@ func (sa *sessionAuth) signature(s session) string {
 }
 
 // start returns a new session for key, beginning now.
-func (sa *sessionAuth) start(key string) session {
+func (sa *sessionAuth) start(key config.Key) session {
 	now := sa.now()
-	return session{key: key, login: now, expiry: sa.expiryFrom(now, now)}
+	return session{key: key.Value, name: key.Name, login: now, expiry: sa.expiryFrom(now, now)}
 }
 
 // expiryFrom returns when a session that began at login ends if last used at
@@ -180,7 +183,7 @@ func (sa *sessionAuth) parse(c *http.Cookie) (session, bool) {
 	if err1 != nil || err2 != nil || sa.now().Unix() >= expiry {
 		return session{}, false
 	}
-	s := session{key: key, login: time.Unix(login, 0), expiry: time.Unix(expiry, 0)}
+	s := session{key: key.Value, name: key.Name, login: time.Unix(login, 0), expiry: time.Unix(expiry, 0)}
 	if !hmac.Equal([]byte(parts[2]), []byte(sa.signature(s))) {
 		return session{}, false
 	}

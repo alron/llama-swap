@@ -17,12 +17,6 @@ import (
 	"github.com/mostlygeek/llama-swap/internal/swaputil"
 )
 
-// Who values Allow reports.
-const (
-	whoKey     = "api key"
-	whoSession = "session"
-)
-
 // Handler allows requests carrying one of its keys or a session cookie from
 // its login page.
 type Handler struct {
@@ -41,20 +35,20 @@ var (
 )
 
 // Allow allows a request carrying one of the keys, or a session cookie on a
-// request from this llama-swap's own pages.
+// request from this llama-swap's own pages, as the name of the key used.
 func (h *Handler) Allow(r *http.Request) (bool, string, error) {
-	if _, ok := auth.MatchKey(h.sessions.keys, presentedKey(r)); ok {
+	if key, ok := auth.MatchKey(h.sessions.keys, presentedKey(r)); ok {
 		if basic.IsCrossSiteBasicAuth(r) {
 			return false, "", crossSite
 		}
-		return true, whoKey, nil
+		return true, key.Name, nil
 	}
 	if headerKeyOnly(r) {
 		return false, "", nil
 	}
-	switch state, _ := h.sessions.check(r); state {
+	switch state, sess := h.sessions.check(r); state {
 	case sessionValid:
-		return true, whoSession, nil
+		return true, sess.name, nil
 	case sessionRefused:
 		// 403, not 401: the browser is logged in, and a 401 would send the UI
 		// back to the login page in a loop.
@@ -119,7 +113,8 @@ func (h *Handler) Deny(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-// Admit wraps next for the requests Allow let in.
+// Admit wraps next for the requests Allow let in. A request without a key
+// was let in by its session.
 //
 // A request let in by its session ends when the session does, so a
 // long-lived one such as the event stream cannot outlast it; the UI notices
@@ -135,7 +130,7 @@ func (h *Handler) Admit(next http.Handler) http.Handler {
 			r = r.WithContext(swaputil.WithFormLoginBrowser(r.Context()))
 			refuseFraming(w)
 		}
-		if auth.Who(r.Context()) == whoSession {
+		if _, byKey := auth.MatchKey(h.sessions.keys, presentedKey(r)); !byKey {
 			// A session that expired since Allow has a zero expiry, which
 			// ends the request at once.
 			state, sess := h.sessions.check(r)

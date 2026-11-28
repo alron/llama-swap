@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"slices"
-	"strings"
 )
 
 // Auth handler names for auth.use.
@@ -27,11 +26,26 @@ type AuthConfig struct {
 	// denied. Empty allows every request.
 	Use      []string     `yaml:"use"`
 	Settings AuthSettings `yaml:"settings"`
+
+	// Access limits named keys: a key with an entry may only use the models
+	// it lists, and nothing else, such as the web UI or the /api/ endpoints.
+	// A key without an entry has full access. Authentication (use) and
+	// what a key may do (access) stay separate, so a handler added later
+	// shares these rules for the names it reports.
+	Access map[string]AccessConfig `yaml:"access"`
+}
+
+// AccessConfig is what one named key may do.
+type AccessConfig struct {
+	// Models the key may use, by any name a client can send: a model ID,
+	// alias, selector, profile pin or peer model. A model's aliases count as
+	// the model. "*" allows every model.
+	Models []string `yaml:"models"`
 }
 
 type AuthSettings struct {
 	// Basic is the list of API keys the basic handler accepts.
-	Basic []string         `yaml:"basic"`
+	Basic Keys             `yaml:"basic"`
 	Form  FormAuthSettings `yaml:"form"`
 }
 
@@ -39,7 +53,7 @@ type AuthSettings struct {
 type FormAuthSettings struct {
 	// Keys are the API keys accepted, from API clients as with basic and
 	// as the login page's password from browsers.
-	Keys []string `yaml:"keys"`
+	Keys Keys `yaml:"keys"`
 
 	// SessionTTL is how long in seconds a login lasts without being used.
 	// Using it renews the session, up to SessionMaxLifetime. Not set means
@@ -156,7 +170,7 @@ func (c Config) EffectiveAuth() AuthConfig {
 	if len(c.Auth.Use) == 0 && len(c.RequiredAPIKeys) > 0 {
 		return AuthConfig{
 			Use:      []string{AuthBasic},
-			Settings: AuthSettings{Basic: c.RequiredAPIKeys},
+			Settings: AuthSettings{Basic: KeysOf(c.RequiredAPIKeys...)},
 		}
 	}
 	return c.Auth
@@ -169,7 +183,9 @@ func (a AuthConfig) Uses(handler string) bool {
 
 func (c Config) validateAuth() error {
 	a := c.Auth
-	if len(c.RequiredAPIKeys) > 0 && (len(a.Use) > 0 || len(a.Settings.Basic) > 0) {
+	// apiKeys stands in for the whole auth block, so anything else set there
+	// would be silently ignored, auth.access above all.
+	if len(c.RequiredAPIKeys) > 0 && (len(a.Use) > 0 || len(a.Settings.Basic) > 0 || len(a.Access) > 0) {
 		return fmt.Errorf("apiKeys and auth cannot both be set; move apiKeys to auth.settings.basic and add basic to auth.use")
 	}
 	seen := map[string]bool{}
@@ -201,15 +217,79 @@ func (c Config) validateAuth() error {
 	return validateKeys("auth.settings.basic", a.Settings.Basic)
 }
 
-// validateKeys checks a list of API keys. Env macros are already substituted.
-func validateKeys(field string, keys []string) error {
-	for i, key := range keys {
-		if key == "" {
-			return fmt.Errorf("%s[%d]: empty api key", field, i)
+// identities returns the names auth.access may limit: those of the handlers
+// in use that report named identities, and where they are configured. A
+// handler added later whose identities are not keys, such as OAuth users,
+// adds its names here.
+func (a AuthConfig) identities() (names map[string]bool, field string) {
+	switch {
+	case a.Uses(AuthForm):
+		return a.Settings.Form.Keys.Names(), "auth.settings.form.keys"
+	case a.Uses(AuthBasic):
+		return a.Settings.Basic.Names(), "auth.settings.basic"
+	}
+	return nil, ""
+}
+
+// validateAccess checks that every auth.access entry names a named key of
+// the handler in use and lists models a client can ask for. It runs once
+// models, selectors, profiles and peers are loaded.
+func (c Config) validateAccess() error {
+	a := c.EffectiveAuth()
+	if len(a.Access) == 0 {
+		return nil
+	}
+	names, field := a.identities()
+	if field == "" {
+		return fmt.Errorf("auth.access: needs auth.use basic or form, whose named keys it limits")
+	}
+	valid := publicTailcatModelIDs(c)
+	for name, entry := range a.Access {
+		if !names[name] {
+			// An unknown name is most likely a typo, and would leave the key
+			// it meant to limit with full access.
+			return fmt.Errorf("auth.access.%s: no key named %q in %s", name, name, field)
 		}
-		if strings.ContainsAny(key, " \t\r\n") {
-			return fmt.Errorf("%s[%d]: api key cannot contain whitespace", field, i)
+		if len(entry.Models) == 0 {
+			return fmt.Errorf("auth.access.%s.models: list at least one model, or \"*\" for all", name)
+		}
+		for i, model := range entry.Models {
+			if model == "*" {
+				continue
+			}
+			if _, _, discoverable := c.DiscoveryPeerFor(model); !discoverable {
+				if _, ok := valid[model]; !ok {
+					return fmt.Errorf("auth.access.%s.models[%d]: unknown model %q", name, i, model)
+				}
+			}
 		}
 	}
 	return nil
+}
+
+// AccessFor returns the entry limiting the key named who, if it has one.
+func (a AuthConfig) AccessFor(who string) (AccessConfig, bool) {
+	if who == "" {
+		return AccessConfig{}, false
+	}
+	entry, ok := a.Access[who]
+	return entry, ok
+}
+
+// AllowsModel reports whether the entry allows a request naming model. The
+// model's aliases count as the model, so an alias and its model compare
+// equal through cfg.
+func (e AccessConfig) AllowsModel(cfg Config, model string) bool {
+	real, _ := cfg.RealModelName(model)
+	for _, allowed := range e.Models {
+		if allowed == "*" || allowed == model {
+			return true
+		}
+		if real != "" {
+			if r, _ := cfg.RealModelName(allowed); r == real {
+				return true
+			}
+		}
+	}
+	return false
 }
