@@ -209,11 +209,14 @@ export function handleAPIEventMessage(data: string): void {
       const config = JSON.parse(message.data) as UIConfig;
       uiConfig.set(config);
       // It arrives once, in each connection's initial payload. A key
-      // auth.access limits cannot read profiles or Tailcat, so it does not
-      // ask.
+      // auth.access limits cannot read profiles, Tailcat or performance, so
+      // it does not ask.
       if (!config.auth?.limited) {
         void fetchProfiles().catch((error) => console.error(error));
         void fetchTailcatStatus().catch((error) => console.error(error));
+        void checkPerformanceEnabled();
+      } else {
+        performanceEnabled.set(false);
       }
       break;
     }

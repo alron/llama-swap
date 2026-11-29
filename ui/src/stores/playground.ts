@@ -1,4 +1,5 @@
-import { get } from "svelte/store";
+import { derived, get } from "svelte/store";
+import { authLimited } from "./api";
 import { persistentStore } from "./persistent";
 
 export type PlaygroundTab = "chat" | "images" | "speech" | "audio" | "realtime" | "rerank" | "concurrency";
@@ -12,6 +13,14 @@ export const playgroundTabs: { id: PlaygroundTab; label: string }[] = [
   { id: "rerank", label: "Rerank" },
   { id: "concurrency", label: "Load Test" },
 ];
+
+/**
+ * The tabs to show. A key auth.access limits is refused realtime, so its UI
+ * leaves that tab out.
+ */
+export const visiblePlaygroundTabs = derived(authLimited, ($limited) =>
+  $limited ? playgroundTabs.filter((tab) => tab.id !== "realtime") : playgroundTabs,
+);
 
 export const selectedPlaygroundTab = persistentStore<PlaygroundTab>("playground-selected-tab", "chat");
 

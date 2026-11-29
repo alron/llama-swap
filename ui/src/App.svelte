@@ -14,7 +14,6 @@
   import { Check, ChevronDown, Loader2, Pause, Play } from "@lucide/svelte";
   import {
     activeProfile,
-    checkPerformanceEnabled,
     enableAPIEvents,
     helpAgentEnabled,
     inferencePaused,
@@ -26,7 +25,7 @@
   } from "./stores/api";
   import { initScreenWidth, initSystemThemeListener, isDarkMode, themeName, appTitle, connectionState } from "./stores/theme";
   import { currentRoute } from "./stores/route";
-  import { selectedPlaygroundTab, playgroundTabs } from "./stores/playground";
+  import { selectedPlaygroundTab, visiblePlaygroundTabs } from "./stores/playground";
   import { sidebarOpen, sidebarWidth } from "./stores/sidebar";
   import { checkSession } from "./lib/session";
 
@@ -82,12 +81,12 @@
   // Playground's tab picker there shows the tab name alone rather than the
   // full "Playground / Chat", which would truncate to nothing useful.
   let playgroundTabLabel = $derived(
-    playgroundTabs.find((t) => t.id === $selectedPlaygroundTab)?.label ?? "Playground"
+    $visiblePlaygroundTabs.find((t) => t.id === $selectedPlaygroundTab)?.label ?? "Playground"
   );
 
   let sectionTitle = $derived.by(() => {
     if ($currentRoute === "/playground") {
-      const tab = playgroundTabs.find((t) => t.id === $selectedPlaygroundTab);
+      const tab = $visiblePlaygroundTabs.find((t) => t.id === $selectedPlaygroundTab);
       return `Playground / ${tab?.label ?? ""}`;
     }
     if ($currentRoute.startsWith("/models/")) {
@@ -169,12 +168,17 @@
   $effect(() => {
     if ($authLimited && limitedRoutes.includes($currentRoute)) replace("/models");
   });
+  // Nor its Playground tab, such as Realtime.
+  $effect(() => {
+    if (!$visiblePlaygroundTabs.some((tab) => tab.id === $selectedPlaygroundTab)) {
+      selectedPlaygroundTab.set($visiblePlaygroundTabs[0].id);
+    }
+  });
 
   onMount(() => {
     const cleanupScreenWidth = initScreenWidth();
     const cleanupSystemTheme = initSystemThemeListener();
     enableAPIEvents(true);
-    checkPerformanceEnabled();
     import("./routes/Playground.svelte").then((m) => {
       PlaygroundComponent = m.default;
     });
@@ -245,7 +249,7 @@
               <ChevronDown class="text-muted-foreground size-4 shrink-0" />
             </DropdownMenu.Trigger>
             <DropdownMenu.Content align="start" class="min-w-44">
-              {#each playgroundTabs as tab (tab.id)}
+              {#each $visiblePlaygroundTabs as tab (tab.id)}
                 <DropdownMenu.Item class="gap-2 py-2 text-base" onSelect={() => selectedPlaygroundTab.set(tab.id)}>
                   <Check
                     class="size-4 {$selectedPlaygroundTab === tab.id ? '' : 'invisible'}"

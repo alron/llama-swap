@@ -1,9 +1,11 @@
 import { get } from "svelte/store";
 import { describe, expect, it } from "vitest";
+import { uiConfig } from "./api";
 import {
   playgroundTabs,
   resetUnknownPlaygroundTab,
   selectedPlaygroundTab,
+  visiblePlaygroundTabs,
   type PlaygroundTab,
 } from "./playground";
 
@@ -28,5 +30,20 @@ describe("selectedPlaygroundTab", () => {
   it("no longer offers Help as a tab", () => {
     expect(playgroundTabs.map((tab) => tab.id)).not.toContain("docs");
     expect(playgroundTabs.map((tab) => tab.label)).not.toContain("Help");
+  });
+});
+
+describe("visiblePlaygroundTabs", () => {
+  it("leaves out Realtime for a key auth.access limits", () => {
+    const config = get(uiConfig);
+    try {
+      expect(get(visiblePlaygroundTabs).map((tab) => tab.id)).toContain("realtime");
+      uiConfig.set({ ...config, auth: { formLogin: false, limited: true } });
+      const ids = get(visiblePlaygroundTabs).map((tab) => tab.id);
+      expect(ids).not.toContain("realtime");
+      expect(ids).toContain("chat");
+    } finally {
+      uiConfig.set(config);
+    }
   });
 });

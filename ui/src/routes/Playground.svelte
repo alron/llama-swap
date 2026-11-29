@@ -10,7 +10,7 @@
   import * as Card from "$lib/components/ui/card/index.js";
   import { Tabs, TabsList, TabsTrigger } from "$lib/components/ui/tabs/index.js";
   import { refreshPlaygroundModels } from "$lib/hooks/playground-models.svelte";
-  import { selectedPlaygroundTab, playgroundTabs, type PlaygroundTab } from "../stores/playground";
+  import { selectedPlaygroundTab, visiblePlaygroundTabs, type PlaygroundTab } from "../stores/playground";
 
   const tabComponents: Record<PlaygroundTab, Component> = {
     chat: ChatInterface,
@@ -39,13 +39,13 @@
       variant="line"
       class="w-full justify-start overflow-x-auto max-sm:hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
-      {#each playgroundTabs as tab (tab.id)}
+      {#each $visiblePlaygroundTabs as tab (tab.id)}
         <TabsTrigger value={tab.id}>{tab.label}</TabsTrigger>
       {/each}
     </TabsList>
 
     <div class="relative flex-1 overflow-hidden">
-      {#each playgroundTabs as tab (tab.id)}
+      {#each $visiblePlaygroundTabs as tab (tab.id)}
         {@const TabComponent = tabComponents[tab.id]}
         <div class="h-full" class:hidden={$selectedPlaygroundTab !== tab.id}>
           <TabComponent />

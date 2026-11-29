@@ -194,7 +194,7 @@ describe("api store event handling", () => {
     expect(get(helpAgentEnabled)).toBe(true);
   });
 
-  it("asks a key auth.access limits for neither profiles nor Tailcat", () => {
+  it("asks a key auth.access limits for none of profiles, Tailcat or performance", () => {
     const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     try {
@@ -214,6 +214,7 @@ describe("api store event handling", () => {
       const urls = fetchMock.mock.calls.map((call) => String((call as unknown[])[0]));
       expect(urls.some((url) => url.includes("/api/profiles"))).toBe(true);
       expect(urls.some((url) => url.includes("/api/tailcat"))).toBe(true);
+      expect(urls.some((url) => url.includes("/api/performance"))).toBe(true);
     } finally {
       vi.unstubAllGlobals();
     }
