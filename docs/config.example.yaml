@@ -247,6 +247,17 @@ apiKeys:
 #       # - default: a random secret per start, so a restart logs browsers out
 #       sessionSecret: "${env.LLAMA_SWAP_SESSION_SECRET}"
 #
+# throttle: slows down guessing keys
+# - off unless failures is set; may also sit beside apiKeys
+# - after failures wrong keys from one address within window seconds, its
+#   requests carrying a key get a 429 until the window ends
+# - counts by connection address: behind a reverse proxy, every client shares
+#   the proxy's, so rate-limit in the proxy there instead
+# auth:
+#   throttle:
+#     failures: 10
+#     window: 60
+#
 # named keys, some limited to models:
 # - basic and form keys may be a map of names to keys instead of a list
 # - access: limits named keys; a key with an entry may only use its models,

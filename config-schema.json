@@ -842,6 +842,26 @@
                     },
                     "additionalProperties": false
                 },
+                "throttle": {
+                    "type": "object",
+                    "description": "Slows down guessing keys. Once an address sends failures wrong keys, at the API or the login page, within window seconds, its requests carrying a key are refused with a 429 until the window ends, a right key included. Requests without a key and logged-in browsers are not affected. Counts by connection address, so behind a reverse proxy every client shares one count. Off unless failures is set; may sit beside apiKeys.",
+                    "properties": {
+                        "failures": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "default": 0,
+                            "description": "Wrong keys an address may send within window before it is throttled. 0, the default, turns the throttle off."
+                        },
+                        "window": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 86400,
+                            "default": 60,
+                            "description": "Seconds failures are counted over and a throttled address stays throttled."
+                        }
+                    },
+                    "additionalProperties": false
+                },
                 "access": {
                     "type": "object",
                     "description": "Limits named keys, by name: a key with an entry may only use the models it lists, one per request, and nothing else, such as the web UI, /api/, /upstream/ or /v1/realtime. A key without an entry has full access. Needs basic or form with named keys.",

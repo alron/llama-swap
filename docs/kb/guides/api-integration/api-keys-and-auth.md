@@ -1,9 +1,9 @@
 ---
 title: API keys, access control, and keeping secrets out of your config
-summary: apiKeys or the auth block; named keys can be limited to models with auth.access; auth.use form gives browsers a login page; no rate limits.
+summary: apiKeys or the auth block; named keys can be limited to models with auth.access; auth.use form gives browsers a login page; auth.throttle slows down guessing.
 category: guides
 tags: [security, api-keys, auth, secrets, env, rate-limit, users, permissions, access-control, login, password-manager, session, cookie, per-key, model-access, audit, fail2ban, logging]
-config_keys: [apiKeys, auth, auth.use, auth.settings.basic, auth.access, auth.access.*.models, auth.settings.form.keys, auth.settings.form.sessionTTL, auth.settings.form.sessionMaxLifetime, auth.settings.form.sessionSecret, macros, peers.*.apiKey, models.*.env]
+config_keys: [apiKeys, auth, auth.use, auth.settings.basic, auth.access, auth.access.*.models, auth.throttle, auth.throttle.failures, auth.throttle.window, auth.settings.form.keys, auth.settings.form.sessionTTL, auth.settings.form.sessionMaxLifetime, auth.settings.form.sessionSecret, macros, peers.*.apiKey, models.*.env]
 updated: 2026-11-27
 ---
 
@@ -126,8 +126,9 @@ Things to know:
   the config fails to load, since a browser's cached Basic login would keep it
   logged in after logging out. `form` needs at least one key, and its keys go
   in `settings.form.keys`: `apiKeys` cannot be combined with `auth`.
-- **The login page is not rate limited.** Neither is the API, which accepts the
-  same keys, so a guessable key is exposed either way. Use a long random key.
+- **Failed attempts are not throttled by default.** Neither the login page
+  nor the API, which accepts the same keys, slows down guessing unless
+  `auth.throttle` is set (see below). Use a long random key either way.
 - **A session lasts while it is used.** Loading a page, or doing something such
   as sending a chat, unloading a model or switching profiles, renews it for a
   full `sessionTTL`. So `sessionTTL` is how long a browser stays logged in after
@@ -286,6 +287,34 @@ the proxy, so act on the proxy's own log there instead. A `forwarded="..."`
 field shows the address an `X-Forwarded-For` or `X-Real-IP` header claims;
 anyone can send those headers, so do not trust it unless your proxy replaces
 them.
+
+## Slowing down guessing
+
+`auth.throttle` refuses, for a while, an address that keeps sending wrong
+keys, at the API or the login page:
+
+```yaml
+auth:
+  throttle:
+    failures: 10   # wrong keys allowed within the window; 0 (default) = off
+    window: 60     # seconds counted over, and the time refused; default 60
+```
+
+After 10 wrong keys within a minute, that address's requests carrying a key
+get `429 Too Many Requests` with `Retry-After` until the minute is up, a right
+key included: answering guesses at all would not slow them down. Requests
+without a key, and browsers already logged in, are not affected. It works with
+`apiKeys` as well as the `auth` block, and logs
+`auth: throttled address addr=...` once each time it starts.
+
+Things to know:
+
+- **It counts by the connection's address.** Behind a reverse proxy every
+  client has the proxy's address, so one client guessing locks out all of
+  them for the window. There, rate-limit in the proxy instead.
+- **It is not a firewall.** Many addresses can each guess up to the limit,
+  and a restart or config reload forgets the counts. A long random key is
+  what actually makes guessing hopeless.
 
 ## Keep the keys out of the file
 

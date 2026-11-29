@@ -219,3 +219,29 @@ func TestConfig_Access(t *testing.T) {
 		})
 	}
 }
+
+func TestConfig_AuthThrottle(t *testing.T) {
+	cfg, err := LoadConfigFromReader(strings.NewReader("apiKeys: [k1]\nauth:\n  throttle:\n    failures: 5\n"))
+	if assert.NoError(t, err, "auth.throttle may sit beside apiKeys") {
+		th := cfg.EffectiveAuth().Throttle
+		assert.Equal(t, 5, th.Failures)
+		assert.Equal(t, DefaultThrottleWindow, th.EffectiveWindow())
+	}
+
+	cfg, err = LoadConfigFromReader(strings.NewReader("apiKeys: [k1]\n"))
+	assert.NoError(t, err)
+	assert.Equal(t, 0, cfg.EffectiveAuth().Throttle.Failures, "the throttle is off by default")
+
+	for name, c := range map[string]struct{ yaml, want string }{
+		"negative failures": {"apiKeys: [k1]\nauth:\n  throttle:\n    failures: -1\n", "failures must be >= 0"},
+		"window too long":   {"apiKeys: [k1]\nauth:\n  throttle:\n    failures: 5\n    window: 86401\n", "window must be between 1 and 86400"},
+		"misspelled":        {"apiKeys: [k1]\nauth:\n  throttle:\n    failure: 5\n", `unknown setting "failure"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := LoadConfigFromReader(strings.NewReader(c.yaml))
+			if assert.Error(t, err) {
+				assert.Contains(t, err.Error(), c.want)
+			}
+		})
+	}
+}

@@ -39,6 +39,46 @@ type AuthConfig struct {
 	// what a key may do (access) stay separate, so a handler added later
 	// shares these rules for the names it reports.
 	Access map[string]AccessConfig `yaml:"access"`
+
+	// Throttle slows down guessing keys: off unless Failures is set.
+	Throttle ThrottleConfig `yaml:"throttle"`
+}
+
+// ThrottleConfig refuses, for a while, requests carrying a key from an
+// address that has sent too many wrong ones, at the API or the login page.
+type ThrottleConfig struct {
+	// Failures is how many wrong keys an address may send within Window
+	// before its key-carrying requests are refused until Window ends. 0, the
+	// default, turns the throttle off.
+	Failures int `yaml:"failures"`
+	// Window is how long, in seconds, failures are counted for and an
+	// address stays throttled. Default DefaultThrottleWindow.
+	Window int `yaml:"window"`
+}
+
+// DefaultThrottleWindow is the throttle window used when it is not set: one
+// minute, in seconds.
+const DefaultThrottleWindow = 60
+
+// MaxThrottleWindow bounds auth.throttle.window: one day, in seconds.
+const MaxThrottleWindow = 24 * 60 * 60
+
+// EffectiveWindow returns the window in seconds as it applies.
+func (t ThrottleConfig) EffectiveWindow() int {
+	if t.Window == 0 {
+		return DefaultThrottleWindow
+	}
+	return t.Window
+}
+
+func (t ThrottleConfig) validate() error {
+	if t.Failures < 0 {
+		return fmt.Errorf("auth.throttle.failures must be >= 0; 0 turns the throttle off")
+	}
+	if t.Window < 0 || t.Window > MaxThrottleWindow {
+		return fmt.Errorf("auth.throttle.window must be between 1 and %d seconds (one day); leave it out for %d", MaxThrottleWindow, DefaultThrottleWindow)
+	}
+	return nil
 }
 
 // UnmarshalYAML decodes the auth block rejecting settings it does not know.
@@ -201,9 +241,11 @@ func (f FormAuthSettings) validate() error {
 // that only sets apiKeys, the basic handler with those keys.
 func (c Config) EffectiveAuth() AuthConfig {
 	if len(c.Auth.Use) == 0 && len(c.RequiredAPIKeys) > 0 {
+		// auth.throttle has no apiKeys equivalent, so it may sit beside it.
 		return AuthConfig{
 			Use:      []string{AuthBasic},
 			Settings: AuthSettings{Basic: KeysOf(c.RequiredAPIKeys...)},
+			Throttle: c.Auth.Throttle,
 		}
 	}
 	return c.Auth
@@ -251,6 +293,9 @@ func (c Config) validateAuth() error {
 			return fmt.Errorf("auth.use: %s is listed twice", name)
 		}
 		seen[name] = true
+	}
+	if err := a.Throttle.validate(); err != nil {
+		return err
 	}
 	return validateKeys("auth.settings.basic", a.Settings.Basic)
 }

@@ -406,7 +406,8 @@ func stripAudioAPIPrefix(r *http.Request) {
 // global CORS middleware.
 func (s *Server) routes() {
 
-	reportAuth := authLogger(s.logs.ProxyLogs)
+	throttle := newAuthThrottle(s.cfg.EffectiveAuth().Throttle)
+	reportAuth := throttle.counting(authLogger(s.logs.ProxyLogs))
 	authChain := newAuthChain(s.cfg, reportAuth)
 	authMW := authMiddleware(authChain)
 	modelMWs := []chain.Middleware{authMW, createContentTypeMiddleware(s.cfg.MaxRequestBodyBytes()), createAccessModelMiddleware(s.cfg, reportAuth)}
@@ -554,7 +555,7 @@ func (s *Server) routes() {
 	}
 
 	s.mux = mux
-	s.handler = chain.New(CreateRequestLogMiddleware(s.logs.HttpLogs), CreateCORSMiddleware(s.cfg)).Then(mux)
+	s.handler = chain.New(CreateRequestLogMiddleware(s.logs.HttpLogs), CreateCORSMiddleware(s.cfg), throttle.middleware).Then(mux)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

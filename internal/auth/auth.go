@@ -177,6 +177,9 @@ const (
 	// UnclearModel is a limited key's request refused because something
 	// after llama-swap could read a different model from it.
 	UnclearModel EventKind = "refused unclear model"
+	// Throttled is an address that sent too many wrong keys, whose
+	// key-carrying requests are refused for a while (auth.throttle).
+	Throttled EventKind = "throttled address"
 )
 
 // Event is one thing worth an audit log line. It never carries a key, only
