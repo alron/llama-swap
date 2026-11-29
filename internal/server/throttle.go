@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"io"
 	"math"
@@ -22,10 +23,12 @@ const (
 	// maxThrottleEntries bounds the addresses the throttle remembers, so many
 	// addresses sending wrong keys cannot grow it without limit.
 	maxThrottleEntries = 10_000
-	// maxQueuedChecks bounds the requests one address may have waiting for
-	// their turn. More get a 429: holding them would only cost memory.
+	// maxQueuedChecks bounds the requests a throttled address may have
+	// waiting for a turn. More get a 429: holding them would only cost
+	// memory.
 	maxQueuedChecks = 32
-	// maxHeldChecks bounds the requests waiting across all addresses.
+	// maxHeldChecks bounds the requests waiting for a turn across all
+	// addresses.
 	maxHeldChecks = 1024
 )
 
@@ -36,14 +39,20 @@ const (
 //
 // The wait comes before the key is checked, a right key included, since a
 // wrong key answered at once would not slow guessing at all. But nothing is
-// refused for long: a right key gets through after its turn, so a client
-// sending wrong keys, or a web page making a visitor's browser send them,
-// slows the address down rather than locking it out. Only a request beyond
-// the queue's bound gets a 429.
+// refused for long: a right key gets through once its turn comes, so a
+// client sending wrong keys, or a web page making a visitor's browser send
+// them, slows the address down rather than locking it out. Only a request
+// beyond the bound on waiting turns gets a 429.
 //
-// A check in progress counts against the free tries, so many guesses sent at
-// once get no more checks than the tries left. Requests without a key, such
-// as a browser logged in with a session, are never held.
+// An address's requests wait in one line, first come first served, and
+// nothing is kept for a request that leaves it: a turn goes to whichever
+// request is first in line when it comes due. A check in progress counts
+// against the free tries, so many guesses sent at once get no more checks
+// than the tries left, but it ends as soon as its outcome is known, before
+// the answer is written, so a client that does not read its answer holds
+// nothing. Waiting for a free try is not bounded, only waiting for a turn:
+// right keys arriving together are never refused. Requests without a key,
+// such as a browser logged in with a session, never wait.
 //
 // Addresses are those of the connection, with IPv6 counted by /64, the
 // smallest block a host is usually given. Behind a reverse proxy every
@@ -58,6 +67,7 @@ type authThrottle struct {
 
 	mu   sync.Mutex
 	seen map[string]*throttleEntry
+	// held counts the requests waiting for a turn, across all addresses.
 	held int
 }
 
@@ -65,10 +75,26 @@ type throttleEntry struct {
 	start    time.Time // when the window of failures began
 	failures int       // wrong keys within the window
 	checking int       // checks let through and not yet done
-	next     time.Time // when a throttled address's next check may start
-	queued   int       // requests waiting for their turn
-	// finished is closed, and replaced, each time a check is done.
-	finished chan struct{}
+	next     time.Time // when a throttled address's next turn comes due
+	// waiting is the line of *throttleWaiter, first come first served.
+	waiting list.List
+	// timer dispatches again when a turn, or a waiter's bound, comes due.
+	timer    *time.Timer
+	timerAt  time.Time
+	timerGen int
+}
+
+type throttleWaiter struct {
+	since time.Time
+	// turn is set while the waiter counts against the bounds on waiting
+	// for a turn, once its address is throttled.
+	turn bool
+	el   *list.Element
+	// ready is closed once the waiter is let through, granted, or refused,
+	// with how long to wait before trying again.
+	ready   chan struct{}
+	granted bool
+	retry   time.Duration
 }
 
 // newAuthThrottle returns the throttle for a, or nil when it is off.
@@ -98,13 +124,23 @@ func (t *authThrottle) entry(addr string) *throttleEntry {
 		if len(t.seen) >= maxThrottleEntries {
 			t.makeRoom()
 		}
-		e = &throttleEntry{finished: make(chan struct{})}
+		e = &throttleEntry{}
 		t.seen[addr] = e
 	}
+	t.expire(e)
+	return e
+}
+
+// expire forgets e's failures once its window has ended.
+func (t *authThrottle) expire(e *throttleEntry) {
 	if e.failures > 0 && !t.now().Before(e.start.Add(t.window)) {
 		e.failures = 0
 	}
-	return e
+}
+
+// busy reports whether e has requests checking or waiting.
+func (e *throttleEntry) busy() bool {
+	return e.checking > 0 || e.waiting.Len() > 0
 }
 
 // makeRoom drops the entries whose window has ended, and if none has, the
@@ -115,9 +151,9 @@ func (t *authThrottle) makeRoom() {
 	var oldest, oldestThrottled string
 	for addr, e := range t.seen {
 		switch {
-		case e.checking > 0 || e.queued > 0:
+		case e.busy():
 		case e.failures == 0 || !now.Before(e.start.Add(t.window)):
-			delete(t.seen, addr)
+			t.drop(addr, e)
 		case e.failures < t.limit:
 			if oldest == "" || e.start.Before(t.seen[oldest].start) {
 				oldest = addr
@@ -134,7 +170,24 @@ func (t *authThrottle) makeRoom() {
 	if oldest == "" {
 		oldest = oldestThrottled
 	}
-	delete(t.seen, oldest)
+	if e, ok := t.seen[oldest]; ok {
+		t.drop(oldest, e)
+	}
+}
+
+// forget drops addr's entry when it has nothing left to remember.
+func (t *authThrottle) forget(addr string, e *throttleEntry) {
+	if e.failures == 0 && !e.busy() && t.seen[addr] == e {
+		t.drop(addr, e)
+	}
+}
+
+func (t *authThrottle) drop(addr string, e *throttleEntry) {
+	if e.timer != nil {
+		e.timer.Stop()
+		e.timer = nil
+	}
+	delete(t.seen, addr)
 }
 
 // fail counts a wrong key from addr and reports whether it was the one that
@@ -143,88 +196,152 @@ func (t *authThrottle) fail(addr string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	e := t.entry(addr)
+	now := t.now()
 	if e.failures == 0 {
-		e.start = t.now()
+		e.start = now
 	}
 	e.failures++
-	if e.failures != t.limit {
-		return false
+	throttled := e.failures == t.limit
+	if throttled {
+		e.next = now.Add(t.delay)
 	}
-	e.next = t.now().Add(t.delay)
-	return true
+	t.dispatch(e)
+	return throttled
 }
 
 // admit waits until addr may have a key checked and returns the func to call
-// once it is done. When addr has as many requests waiting as it may, it
-// returns false with how long until a turn is free, and it returns false at
-// once if ctx ends while waiting.
+// once it is done. It returns false, with how long to wait before trying
+// again, when the address is throttled and has as many requests waiting for
+// a turn as it may, and false at once if ctx ends while waiting.
 func (t *authThrottle) admit(ctx context.Context, addr string) (done func(), retry time.Duration, ok bool) {
 	t.mu.Lock()
+	e := t.entry(addr)
+	if e.waiting.Len() == 0 && e.failures+e.checking < t.limit {
+		e.checking++
+		t.mu.Unlock()
+		return t.finisher(addr, e), 0, true
+	}
+	w := &throttleWaiter{since: t.now(), ready: make(chan struct{})}
+	w.el = e.waiting.PushBack(w)
+	t.dispatch(e)
+	t.mu.Unlock()
+
+	select {
+	case <-w.ready:
+	case <-ctx.Done():
+	}
+
+	t.mu.Lock()
 	defer t.mu.Unlock()
-	for {
-		e := t.entry(addr)
-		now := t.now()
+	switch {
+	case w.el != nil:
+		// It left before its turn, which goes to the next in line.
+		t.leave(e, w)
+		t.dispatch(e)
+		t.forget(addr, e)
+		return nil, 0, false
+	case !w.granted:
+		return nil, w.retry, false
+	case ctx.Err() != nil:
+		e.checking--
+		t.dispatch(e)
+		t.forget(addr, e)
+		return nil, 0, false
+	}
+	return t.finisher(addr, e), 0, true
+}
+
+// dispatch lets through the requests waiting at e that may go now, in order,
+// and arranges to look again when the next may. Called with t.mu held, after
+// anything that changes what may go.
+func (t *authThrottle) dispatch(e *throttleEntry) {
+	t.expire(e)
+	now := t.now()
+	for e.waiting.Len() > 0 {
+		w := e.waiting.Front().Value.(*throttleWaiter)
 		switch {
 		case e.failures+e.checking < t.limit:
 			// A free try.
-		case t.held >= maxHeldChecks || e.queued >= maxQueuedChecks:
-			return nil, max(e.next.Sub(now), t.delay), false
-		case e.failures < t.limit:
-			// The tries left are all being checked; whether they fail decides
-			// whether this one is free.
-			if !t.hold(ctx, e, 0, e.finished) {
-				return nil, 0, false
+		case e.failures >= t.limit || !now.Before(w.since.Add(t.delay)):
+			// A turn, which a throttled address waits for, and so does a
+			// request that has waited a delay for a free try: checks that
+			// take that long would otherwise hold it without end.
+			if now.Before(e.next) {
+				t.wakeAt(e, e.next)
+				t.bound(e, now)
+				return
 			}
-			continue
+			e.next = now.Add(t.delay)
 		default:
-			// Throttled: take the next turn.
-			turn := e.next
-			if turn.Before(now) {
-				turn = now
-			}
-			e.next = turn.Add(t.delay)
-			if !t.hold(ctx, e, turn.Sub(now), nil) {
-				return nil, 0, false
-			}
+			// The tries left are being checked; one ending dispatches again.
+			t.wakeAt(e, w.since.Add(t.delay))
+			t.bound(e, now)
+			return
 		}
+		t.leave(e, w)
 		e.checking++
-		return t.finisher(addr, e), 0, true
+		w.granted = true
+		close(w.ready)
 	}
 }
 
-// hold waits, with t.mu released, for wait to pass or finished to close,
-// counting the request as queued. It reports false if ctx ended first.
-func (t *authThrottle) hold(ctx context.Context, e *throttleEntry, wait time.Duration, finished <-chan struct{}) bool {
-	e.queued++
-	t.held++
-	t.mu.Unlock()
-	var timer <-chan time.Time
-	if wait > 0 {
-		tm := time.NewTimer(wait)
-		defer tm.Stop()
-		timer = tm.C
-	} else if finished == nil {
-		timer = closedTimer
+// bound refuses the requests of a throttled address beyond those that may
+// wait for a turn.
+func (t *authThrottle) bound(e *throttleEntry, now time.Time) {
+	if e.failures < t.limit {
+		return
 	}
-	select {
-	case <-timer:
-	case <-finished:
-	case <-ctx.Done():
+	i := 0
+	for el := e.waiting.Front(); el != nil; {
+		w := el.Value.(*throttleWaiter)
+		el = el.Next()
+		if i < maxQueuedChecks && (w.turn || t.held < maxHeldChecks) {
+			if !w.turn {
+				w.turn = true
+				t.held++
+			}
+			i++
+			continue
+		}
+		t.leave(e, w)
+		w.retry = max(e.next.Sub(now)+time.Duration(i)*t.delay, t.delay)
+		close(w.ready)
 	}
-	t.mu.Lock()
-	e.queued--
-	t.held--
-	return ctx.Err() == nil
 }
 
-var closedTimer = func() <-chan time.Time {
-	c := make(chan time.Time)
-	close(c)
-	return c
-}()
+// leave takes w out of e's line.
+func (t *authThrottle) leave(e *throttleEntry, w *throttleWaiter) {
+	e.waiting.Remove(w.el)
+	w.el = nil
+	if w.turn {
+		w.turn = false
+		t.held--
+	}
+}
+
+// wakeAt has e dispatched again at at.
+func (t *authThrottle) wakeAt(e *throttleEntry, at time.Time) {
+	if e.timer != nil {
+		if e.timerAt.Equal(at) {
+			return
+		}
+		e.timer.Stop()
+	}
+	e.timerGen++
+	gen := e.timerGen
+	e.timerAt = at
+	e.timer = time.AfterFunc(at.Sub(t.now()), func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if e.timerGen == gen {
+			e.timer = nil
+		}
+		t.dispatch(e)
+	})
+}
 
 // finisher returns the func that marks addr's check done, once however often
-// it is called, and forgets addr when nothing is left to remember.
+// it is called.
 func (t *authThrottle) finisher(addr string, e *throttleEntry) func() {
 	var once sync.Once
 	return func() {
@@ -232,11 +349,8 @@ func (t *authThrottle) finisher(addr string, e *throttleEntry) func() {
 			t.mu.Lock()
 			defer t.mu.Unlock()
 			e.checking--
-			close(e.finished)
-			e.finished = make(chan struct{})
-			if e.failures == 0 && e.checking == 0 && e.queued == 0 && t.seen[addr] == e {
-				delete(t.seen, addr)
-			}
+			t.dispatch(e)
+			t.forget(addr, e)
 		})
 	}
 }
@@ -299,8 +413,9 @@ func (t *authThrottle) serve(w http.ResponseWriter, r *http.Request, next http.H
 	next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), checkDoneKey{}, done)))
 }
 
-// checkDone marks the throttled check of r done, so a long request such as a
-// stream does not keep its address's next check waiting.
+// checkDone marks the throttled check of r done, so neither a long request
+// such as a stream nor a client slow to read its answer keeps its address's
+// next check waiting.
 func checkDone(r *http.Request) {
 	if done, ok := r.Context().Value(checkDoneKey{}).(func()); ok {
 		done()
@@ -308,12 +423,16 @@ func checkDone(r *http.Request) {
 }
 
 // counting returns report extended to count wrong keys and failed logins,
-// reporting the moment an address becomes throttled.
+// reporting the moment an address becomes throttled, and to end the check
+// of the request an event is about.
 func (t *authThrottle) counting(report auth.Reporter) auth.Reporter {
 	if t == nil {
 		return report
 	}
 	return func(r *http.Request, e auth.Event) {
+		// Any event during a check is its outcome, so the check ends here,
+		// once a failure is counted and before the answer is written.
+		defer checkDone(r)
 		report.Report(r, e)
 		if e.Kind != auth.KeyRejected && e.Kind != auth.LoginFailed {
 			return

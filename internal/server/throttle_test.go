@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mostlygeek/llama-swap/internal/auth"
 	"github.com/mostlygeek/llama-swap/internal/config"
 )
 
@@ -272,7 +273,7 @@ func TestAuthThrottle_QueueBound(t *testing.T) {
 	}()
 	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(time.Millisecond) {
 		th.mu.Lock()
-		queued := th.seen["192.0.2.1"].queued
+		queued := th.seen["192.0.2.1"].waiting.Len()
 		th.mu.Unlock()
 		if queued == maxQueuedChecks {
 			break
@@ -377,7 +378,7 @@ func TestServer_AuthThrottleLongRequests(t *testing.T) {
 // against an address's free tries, so a burst arriving together cannot have
 // more keys checked than the tries left before any of them fails.
 func TestAuthThrottle_ChecksInProgress(t *testing.T) {
-	th := testThrottle(3, 20*time.Millisecond)
+	th := testThrottle(3, 200*time.Millisecond)
 	var dones []func()
 	for i := 0; i < 3; i++ {
 		done, _, ok := th.admit(context.Background(), "192.0.2.1")
@@ -398,5 +399,125 @@ func TestAuthThrottle_ChecksInProgress(t *testing.T) {
 		t.Error("no free try once the checks in progress passed")
 	} else {
 		done()
+	}
+}
+
+// TestAuthThrottle_ChecksThatTakeTooLong pins that a request waiting for a
+// free try while the others are all being checked waits no longer than the
+// delay, and then takes a turn.
+func TestAuthThrottle_ChecksThatTakeTooLong(t *testing.T) {
+	const delay = 30 * time.Millisecond
+	th := testThrottle(1, delay)
+	stuck, _, _ := th.admit(context.Background(), "192.0.2.1")
+	defer stuck()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*delay)
+	defer cancel()
+	start := time.Now()
+	done, _, ok := th.admit(ctx, "192.0.2.1")
+	if !ok {
+		t.Fatal("a request behind a check that never ends was never let through")
+	}
+	done()
+	if took := time.Since(start); took < delay-2*time.Millisecond || took > 5*delay {
+		t.Errorf("let through after %v, want about the %v delay", took, delay)
+	}
+}
+
+// TestAuthThrottle_LeavingKeepsNoTurn pins that requests which wait for a
+// turn and then leave keep none, so many of them cannot push the address's
+// next turn out of reach of the request that stays.
+func TestAuthThrottle_LeavingKeepsNoTurn(t *testing.T) {
+	const delay = 20 * time.Millisecond
+	th := testThrottle(3, delay)
+	for i := 0; i < 3; i++ {
+		th.fail("192.0.2.1")
+	}
+	for round := 0; round < 10; round++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		for i := 0; i < maxQueuedChecks; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if done, _, ok := th.admit(ctx, "192.0.2.1"); ok {
+					done()
+				}
+			}()
+		}
+		time.Sleep(5 * time.Millisecond)
+		cancel()
+		wg.Wait()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	start := time.Now()
+	done, _, ok := th.admit(ctx, "192.0.2.1")
+	if !ok {
+		t.Fatalf("the request that stayed was not let through within %v", time.Since(start))
+	}
+	done()
+	if took := time.Since(start); took > 3*delay {
+		t.Errorf("the request that stayed waited %v, want at most about one %v turn", took, delay)
+	}
+}
+
+// TestAuthThrottle_BurstOfRightKeys pins that right keys arriving together
+// at an address that never sent a wrong one are all let through: waiting for
+// a free try is never refused.
+func TestAuthThrottle_BurstOfRightKeys(t *testing.T) {
+	th := testThrottle(1, time.Second)
+	h := th.gate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { checkDone(r) }))
+	const n = 2000
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	refused := 0
+	start := make(chan struct{})
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := withKey(httptest.NewRequest(http.MethodGet, "/v1/models", nil), "right")
+			w := httptest.NewRecorder()
+			<-start
+			h.ServeHTTP(w, r)
+			if w.Code != http.StatusOK {
+				mu.Lock()
+				refused++
+				mu.Unlock()
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if refused != 0 {
+		t.Errorf("%d of %d right keys sent together were refused", refused, n)
+	}
+}
+
+// TestAuthThrottle_UnreadAnswers pins that a failed check ends once its
+// failure is counted, before its answer is written, so a client that never
+// reads the answer does not hold its address's free tries.
+func TestAuthThrottle_UnreadAnswers(t *testing.T) {
+	th := testThrottle(2, time.Second)
+	report := th.counting(func(*http.Request, auth.Event) {})
+	unread := make(chan struct{})
+	defer close(unread)
+	h := th.gate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer right" {
+			checkDone(r)
+			return
+		}
+		report.Report(r, auth.Event{Kind: auth.KeyRejected})
+		<-unread // writing an answer the client never reads
+	}))
+	go h.ServeHTTP(httptest.NewRecorder(), withKey(httptest.NewRequest(http.MethodGet, "/v1/models", nil), "wrong"))
+	time.Sleep(20 * time.Millisecond)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, withKey(httptest.NewRequest(http.MethodGet, "/v1/models", nil), "right").WithContext(ctx))
+	if ctx.Err() != nil {
+		t.Error("a right key waited behind a failed check whose answer was never read")
 	}
 }

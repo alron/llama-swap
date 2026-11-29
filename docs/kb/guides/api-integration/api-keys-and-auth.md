@@ -305,9 +305,10 @@ After 10 wrong keys within a minute, that address's requests carrying a key
 wait their turn until the minute is up, one key check per second, a right key
 included: answering every guess at once would not slow guessing down. Nothing
 is refused, only held, unless more than 32 of the address's requests are
-waiting, which gets a `429 Too Many Requests` with `Retry-After`. Guesses sent
-all at once get no more checks than the tries left, and a login is held only
-once its form has arrived. It works with `apiKeys` as well as the `auth` block,
+waiting for a turn, which gets a `429 Too Many Requests` with `Retry-After`.
+Guesses sent all at once get no more checks than the tries left, a login is
+held only once its form has arrived, and a request that gives up waiting
+keeps no turn. It works with `apiKeys` as well as the `auth` block,
 and logs `auth: throttled address addr=...` once each time it starts.
 
 Things to know:
