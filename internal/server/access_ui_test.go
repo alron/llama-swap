@@ -1,21 +1,34 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/mostlygeek/llama-swap/internal/config"
+	"github.com/mostlygeek/llama-swap/internal/event"
+	"github.com/mostlygeek/llama-swap/internal/process"
+	"github.com/mostlygeek/llama-swap/internal/router"
+	"github.com/mostlygeek/llama-swap/internal/swaputil"
 )
 
 // uiServer is a server with models m1 and m2 and three named keys: admin,
 // with full access; alice, limited to m1 with ui: true; and bob, limited to
 // m1 for API clients only.
 func uiServer(t *testing.T) *Server {
+	t.Helper()
+	return uiServerWith(t, newStubRouter([]string{"m1", "m2"}, "ok"))
+}
+
+// uiServerWith is uiServer with local as its local router.
+func uiServerWith(t *testing.T, local router.LocalRouter) *Server {
 	t.Helper()
 	cfg, err := config.LoadConfigFromReader(strings.NewReader(`
 models:
@@ -37,7 +50,7 @@ auth:
 	if err != nil {
 		t.Fatalf("LoadConfigFromReader: %v", err)
 	}
-	return newTestServerWithConfig(cfg, newStubRouter([]string{"m1", "m2"}, "ok"), newStubRouter(nil, ""))
+	return newTestServerWithConfig(cfg, local, newStubRouter(nil, ""))
 }
 
 // TestServer_AccessUIRoutes pins what ui: true opens: the UI and the routes
@@ -198,5 +211,126 @@ func TestServer_AccessUIRouteMethods(t *testing.T) {
 	}
 	if !uiRoute(httptest.NewRequest(http.MethodGet, "/api/version", nil)) {
 		t.Error("GET /api/version does not count as a UI route")
+	}
+}
+
+// statusRouter is a stub router whose model states a test may change while
+// an event stream reads them.
+type statusRouter struct {
+	*stubRouter
+	mu     sync.Mutex
+	states map[string]process.ProcessState
+}
+
+func (r *statusRouter) set(model string, state process.ProcessState) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.states[model] = state
+}
+
+func (r *statusRouter) RunningModels() map[string]process.ProcessState {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return maps.Clone(r.states)
+}
+
+func (r *statusRouter) RunningStatus() map[string]process.Status {
+	out := map[string]process.Status{}
+	for id, state := range r.RunningModels() {
+		out[id] = process.Status{State: state}
+	}
+	return out
+}
+
+// eventLog collects the messages of an event stream as "type: data".
+type eventLog struct {
+	mu       sync.Mutex
+	messages []string
+}
+
+func (l *eventLog) since(n int) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.messages[n:]...)
+}
+
+func (l *eventLog) count() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.messages)
+}
+
+// listenEvents follows key's /api/events stream on the server at base until
+// the test ends.
+func listenEvents(t *testing.T, base, key string) *eventLog {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, base+"/api/events", nil)
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	l := &eventLog{}
+	go func() {
+		lines := bufio.NewScanner(resp.Body)
+		lines.Buffer(make([]byte, 1<<20), 1<<20)
+		for lines.Scan() {
+			data, ok := strings.CutPrefix(lines.Text(), "data:")
+			if !ok {
+				continue
+			}
+			var m messageEnvelope
+			if json.Unmarshal([]byte(strings.TrimSpace(data)), &m) == nil {
+				l.mu.Lock()
+				l.messages = append(l.messages, string(m.Type)+": "+m.Data)
+				l.mu.Unlock()
+			}
+		}
+	}()
+	time.Sleep(100 * time.Millisecond)
+	return l
+}
+
+// TestServer_AccessUIEventsOfOthers pins that what changes only for others,
+// such as the end of another key's request or the state of a model the key
+// cannot use, sends a UI key's stream nothing, while its own changes still
+// reach it.
+func TestServer_AccessUIEventsOfOthers(t *testing.T) {
+	local := &statusRouter{stubRouter: newStubRouter([]string{"m1", "m2"}, "ok"), states: map[string]process.ProcessState{}}
+	s := uiServerWith(t, local)
+	front := httptest.NewServer(s)
+	// Closes after the stream does: cleanups run last first.
+	t.Cleanup(front.Close)
+	alice := listenEvents(t, front.URL, "alice-key")
+	inFlight := func(key string) (id string) {
+		CreateAuthMiddleware(s.cfg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			id = s.inflight.Add(r, func() {})
+		})).ServeHTTP(httptest.NewRecorder(), withKey(httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil), key))
+		return id
+	}
+	changeState := func(model string) {
+		local.set(model, process.StateStarting)
+		event.Emit(swaputil.ProcessStateChangeEvent{ProcessName: model, OldState: string(process.StateStopped), NewState: string(process.StateStarting)})
+	}
+
+	mark := alice.count()
+	s.inflight.Remove(inFlight("admin-key"))
+	changeState("m2")
+	time.Sleep(150 * time.Millisecond)
+	if got := alice.since(mark); len(got) != 0 {
+		t.Errorf("alice's stream carried what changed only for others:\n%s", strings.Join(got, "\n"))
+	}
+
+	mark = alice.count()
+	mine := inFlight("alice-key")
+	s.inflight.Remove(mine)
+	changeState("m1")
+	time.Sleep(150 * time.Millisecond)
+	got := strings.Join(alice.since(mark), "\n")
+	for _, want := range []string{`inflight: {"operation":"remove","id":"` + mine + `"}`, `"id":"m1"`, `"state":"starting"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("alice's stream is missing %s of her own:\n%s", want, got)
+		}
 	}
 }

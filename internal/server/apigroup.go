@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mostlygeek/llama-swap/internal/auth"
@@ -669,6 +670,13 @@ func (s *Server) handleAPIEvents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.serveSSE(w, r, "handleAPIEvents", func(send func(messageEnvelope)) func() {
+		// What a limited key's stream was sent, so that a change only to
+		// what it cannot see, such as another model's state or the end of
+		// another key's request, sends it nothing.
+		var mu sync.Mutex
+		lastModels := ""
+		sentInFlight := map[string]bool{}
+
 		sendModels := func() {
 			models := s.modelStatus()
 			if limited {
@@ -680,9 +688,20 @@ func (s *Server) handleAPIEvents(w http.ResponseWriter, r *http.Request) {
 				}
 				models = own
 			}
-			if data, err := json.Marshal(models); err == nil {
-				send(messageEnvelope{Type: msgTypeModelStatus, Data: string(data)})
+			data, err := json.Marshal(models)
+			if err != nil {
+				return
 			}
+			if limited {
+				mu.Lock()
+				unchanged := string(data) == lastModels
+				lastModels = string(data)
+				mu.Unlock()
+				if unchanged {
+					return
+				}
+			}
+			send(messageEnvelope{Type: msgTypeModelStatus, Data: string(data)})
 		}
 		sendActivity := func(row ActivityLogEntry) {
 			if !ownRequest(row.Metadata) {
@@ -693,21 +712,36 @@ func (s *Server) handleAPIEvents(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		sendInFlight := func(update swaputil.InFlightRequestsEvent) {
-			switch update.Operation {
-			case inflightOperationSnapshot:
-				if limited {
+			if limited {
+				mu.Lock()
+				switch update.Operation {
+				case inflightOperationSnapshot:
 					own := []swaputil.InflightRequestEntry{}
+					clear(sentInFlight)
 					for _, req := range update.Requests {
 						if ownRequest(req.Metadata) {
 							own = append(own, req)
+							sentInFlight[req.ID] = true
 						}
 					}
 					update.Requests = own
-				}
-			case inflightOperationUpsert:
-				if update.Request != nil && !ownRequest(update.Request.Metadata) {
+				case inflightOperationUpsert:
+					if update.Request == nil || !ownRequest(update.Request.Metadata) {
+						mu.Unlock()
+						return
+					}
+					sentInFlight[update.Request.ID] = true
+				case inflightOperationRemove:
+					if !sentInFlight[update.ID] {
+						mu.Unlock()
+						return
+					}
+					delete(sentInFlight, update.ID)
+				default:
+					mu.Unlock()
 					return
 				}
+				mu.Unlock()
 			}
 			if update.Operation == inflightOperationSnapshot && update.Requests == nil {
 				update.Requests = []swaputil.InflightRequestEntry{}

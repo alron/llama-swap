@@ -260,7 +260,9 @@ Things to know:
   requests and their captures, since captures hold whole prompts. Logs, other
   keys' requests, config, the Help agent, `/upstream/` and every control
   (unload, pause, switching profiles) stay closed. Without `ui`, a limited key
-  is for API clients only and the UI answers it with 403.
+  is for API clients only and the UI answers it with 403. Request ids count
+  every key's requests, though, so the gap between two of its own shows how
+  many others made in between.
 - **Name every key or none.** A list of keys is anonymous: those keys have
   full access and `access` cannot refer to them. `apiKeys` cannot be named and
   cannot be combined with `auth`, so move the keys into `auth.settings`.
