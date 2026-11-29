@@ -15,6 +15,7 @@ import (
 
 	"github.com/mostlygeek/llama-swap/internal/config"
 	"github.com/mostlygeek/llama-swap/internal/process"
+	"github.com/mostlygeek/llama-swap/internal/swaputil"
 )
 
 // accessServer is a server with models m1 (alias m1-alias) and m2 and two
@@ -482,15 +483,26 @@ auth:
 	}
 	local := newStubRouter([]string{"m1", "m2"}, "ok")
 	local.running = map[string]process.ProcessState{"m1": process.StateReady}
+	mayStart := true
+	local.serveHTTP = func(w http.ResponseWriter, r *http.Request) {
+		mayStart = swaputil.MayStartModel(r.Context())
+		w.Write([]byte("ok"))
+	}
 	s := newTestServerWithConfig(cfg, local, newStubRouter(nil, ""))
 
 	if w := serveAs(s, "alice-key", chat("m1")); w.Code != http.StatusOK {
 		t.Errorf("running model: status = %d, want 200", w.Code)
+	}
+	if mayStart {
+		t.Error("alice's request reached the router without the mark that it may not start a model")
 	}
 	if w := serveAs(s, "alice-key", chat("m2")); w.Code != http.StatusConflict {
 		t.Errorf("stopped model: status = %d, want 409; body = %q", w.Code, w.Body.String())
 	}
 	if w := serveAs(s, "admin-key", chat("m2")); w.Code != http.StatusOK {
 		t.Errorf("admin, stopped model: status = %d, want 200", w.Code)
+	}
+	if !mayStart {
+		t.Error("admin's request was marked as one that may not start a model")
 	}
 }

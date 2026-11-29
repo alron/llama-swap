@@ -87,7 +87,9 @@ func NewFIFO(name string, logger *logmon.Monitor, planner Swapper, cfg config.Fi
 //
 // The decision tree, in order:
 //
-//  1. Unknown model — respond with ErrModelNotFound and move on.
+//  1. Unknown model — respond with ErrModelNotFound and move on. A NoStart
+//     request that only a new swap or the queue could serve is refused here
+//     too, before admission, with swaputil.NotLoadedError.
 //  2. A swap to the same model is already in flight — attach this waiter so
 //     one swap serves all callers that asked for the same model.
 //  3. Fast path — the target process is already ready, the planner sees
@@ -105,6 +107,10 @@ func (s *FIFO) OnRequest(req HandlerReq) {
 	if !ok {
 		s.logger.Debugf("%s: model %s not handled by this router", s.name, req.Model)
 		s.rejectAdmission(req, ErrModelNotFound)
+		return
+	}
+	if req.NoStart && !s.servableWithoutStart(req.Model, state) {
+		s.rejectAdmission(req, swaputil.NotLoadedError{Model: req.Model})
 		return
 	}
 
@@ -129,6 +135,13 @@ func (s *FIFO) OnRequest(req HandlerReq) {
 		return
 	}
 
+	// A NoStart request gets this far only if the model's state changed
+	// since the check above; queueing or swapping would start one for it.
+	if req.NoStart {
+		s.grantError(req, swaputil.NotLoadedError{Model: req.Model})
+		return
+	}
+
 	// (4) Collision with an in-flight swap — queue.
 	if collidesWith(req.Model, evict, s.active) {
 		s.logger.Debugf("%s: queuing request for model %s (collides with in-flight swap)", s.name, req.Model)
@@ -146,6 +159,17 @@ func (s *FIFO) OnRequest(req HandlerReq) {
 	// (6) Start a new (possibly parallel) swap.
 	s.logger.Debugf("%s: starting swap for model %s, evicting %v", s.name, req.Model, evict)
 	s.startSwap(req, evict, running)
+}
+
+// servableWithoutStart reports whether a request for modelID can be served
+// without starting a swap: by joining one already in flight for it, or on the
+// fast path.
+func (s *FIFO) servableWithoutStart(modelID string, state process.ProcessState) bool {
+	if _, ok := s.active[modelID]; ok {
+		return true
+	}
+	evict := s.planner.EvictionFor(modelID, s.runningSet(modelID))
+	return state == process.StateReady && len(evict) == 0 && !collidesWith(modelID, evict, s.active)
 }
 
 // OnCancel removes a request whose client has disconnected from the queue and

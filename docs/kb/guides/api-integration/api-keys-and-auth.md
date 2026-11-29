@@ -251,10 +251,11 @@ Things to know:
   limited keys a peer like that.
 - **`load: false` makes a read-only consumer.** The key may use its models
   only while they are running: a request for a stopped one gets `409` rather
-  than starting it and swapping others out. It applies after selectors and
-  profiles pick a model, and only to this instance's models; a peer loads by
-  its own rules. With `models: ["*"]` it may use whatever happens to be
-  loaded.
+  than starting it and swapping others out, also when the model stops, or
+  another request is swapping it out, just as this one arrives. It applies
+  after selectors and profiles pick a model, and only to this instance's
+  models; a peer loads by its own rules. With `models: ["*"]` it may use
+  whatever happens to be loaded.
 - **`ui: true` opens the web UI to a limited key, scoped to it.** Its Models
   and Playground pages show only its models, and Activity only its own
   requests and their captures, since captures hold whole prompts. Logs, other

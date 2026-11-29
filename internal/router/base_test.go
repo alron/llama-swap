@@ -567,6 +567,35 @@ func TestBaseRouter_StartGateClearedAllowsSwap(t *testing.T) {
 	}
 }
 
+// TestBaseRouter_NoStartRequests pins that a request marked as one that may
+// not start a model gets a 409 for a stopped model without starting it, and
+// is served once the model is running.
+func TestBaseRouter_NoStartRequests(t *testing.T) {
+	a := newFakeProcess("a")
+	a.autoReady = true
+	b := newTestBase(t, map[string]process.Process{"a": a}, &stubPlanner{})
+	noStart := swaputil.WithoutModelStart(context.Background())
+
+	w := httptest.NewRecorder()
+	b.ServeHTTP(w, newRequestCtx(noStart, "a"))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "not loaded") {
+		t.Fatalf("stopped model: status=%d body=%q, want a 409 saying it is not loaded", w.Code, w.Body.String())
+	}
+	if got := a.runCalls.Load(); got != 0 {
+		t.Fatalf("runCalls=%d want 0", got)
+	}
+
+	b.ServeHTTP(httptest.NewRecorder(), newRequest("a"))
+	w = httptest.NewRecorder()
+	b.ServeHTTP(w, newRequestCtx(noStart, "a"))
+	if w.Code != http.StatusOK {
+		t.Errorf("running model: status=%d body=%q, want 200", w.Code, w.Body.String())
+	}
+	if got := a.runCalls.Load(); got != 1 {
+		t.Errorf("runCalls=%d want 1, the unmarked request's", got)
+	}
+}
+
 func TestBaseRouter_IgnoreWebsocketsRejectsModelUnlessReady(t *testing.T) {
 	for _, state := range []process.ProcessState{process.StateStopped, process.StateStarting} {
 		t.Run(string(state), func(t *testing.T) {

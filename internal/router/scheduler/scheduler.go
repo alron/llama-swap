@@ -134,6 +134,10 @@ type HandlerReq struct {
 	Admit      chan error
 	Respond    chan HandlerResp
 	PositionCh chan int
+	// NoStart is a request that may not start a model: it is served by a
+	// model that is ready, or by joining a swap already in flight, and
+	// otherwise refused with swaputil.NotLoadedError.
+	NoStart bool
 }
 
 // HandlerResp is the routing decision returned to a HandlerReq's caller: either

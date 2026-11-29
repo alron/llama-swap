@@ -89,6 +89,10 @@ func createAccessModelMiddleware(cfg config.Config, report auth.Reporter) chain.
 // selectors, so a selector picking a stopped model is refused too. A request
 // for a stopped model gets the 409 upstream.ignorePaths gives, instead of
 // starting it and swapping others out. Peers load models by their own rules.
+//
+// The model can still stop between this check and the router's decision, so
+// the request is also marked as one that may not start a model, which the
+// router refuses the same way.
 func createAccessLoadMiddleware(s *Server, report auth.Reporter) chain.Middleware {
 	limitsLoading := false
 	for _, entry := range s.cfg.EffectiveAuth().Access {
@@ -110,7 +114,7 @@ func createAccessLoadMiddleware(s *Server, report auth.Reporter) chain.Middlewar
 				swaputil.SendResponse(w, r, http.StatusConflict, fmt.Sprintf("model %s is not loaded, and this key may only use models that are", data.ModelID))
 				return
 			}
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(swaputil.WithoutModelStart(r.Context())))
 		})
 	}
 }

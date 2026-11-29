@@ -1080,3 +1080,110 @@ func TestFIFO_Evictions(t *testing.T) {
 		t.Errorf("Evictions must not start or stop anything")
 	}
 }
+
+// noStartReq is a request that may not start a model.
+func noStartReq(model string) HandlerReq {
+	r := req(model)
+	r.NoStart = true
+	return r
+}
+
+func assertNotLoaded(t *testing.T, err error) {
+	t.Helper()
+	var notLoaded swaputil.NotLoadedError
+	if !errors.As(err, &notLoaded) || notLoaded.StatusCode() != http.StatusConflict {
+		t.Fatalf("err=%v want a 409 NotLoadedError", err)
+	}
+}
+
+// TestFIFO_NoStart pins that a request which may not start a model is served
+// by a ready model or by joining a swap in flight, and is refused before
+// admission whenever serving it would start a swap or queue it.
+func TestFIFO_NoStart(t *testing.T) {
+	eff := newFakeEffects()
+	eff.states["stopped"] = process.StateStopped
+	eff.states["ready"] = process.StateReady
+	eff.states["crowded"] = process.StateReady
+	// Serving crowded means evicting ready.
+	s := newFIFO(&stubPlanner{evict: map[string][]string{"crowded": {"ready"}, "big": {"ready"}}}, eff)
+
+	r := noStartReq("stopped")
+	s.OnRequest(r)
+	assertNotLoaded(t, admitErr(t, r))
+	if got := eff.startsFor("stopped"); got != 0 {
+		t.Errorf("StartSwap(stopped)=%d want 0", got)
+	}
+
+	s.OnRequest(noStartReq("ready"))
+	if got := eff.served("ready"); got != 1 {
+		t.Errorf("served(ready)=%d want 1", got)
+	}
+	s.OnServeDone(ServeDoneEvent{ModelID: "ready"})
+
+	r = noStartReq("crowded")
+	s.OnRequest(r)
+	assertNotLoaded(t, admitErr(t, r))
+	if len(eff.starts) != 0 {
+		t.Errorf("a ready model that needs others evicted started a swap: %v", eff.starts)
+	}
+
+	// Joining a swap another request started causes no start of its own.
+	s.OnRequest(req("stopped"))
+	joiner := noStartReq("stopped")
+	s.OnRequest(joiner)
+	assertAdmitted(t, joiner)
+	if got := eff.startsFor("stopped"); got != 1 {
+		t.Fatalf("StartSwap(stopped)=%d want 1, shared", got)
+	}
+
+	// A request that would queue behind a swap evicting its model is refused.
+	eff.states["big"] = process.StateStopped
+	s.OnRequest(req("big"))
+	r = noStartReq("ready")
+	s.OnRequest(r)
+	assertNotLoaded(t, admitErr(t, r))
+
+	eff.states["stopped"] = process.StateReady
+	s.OnSwapDone(eff.swapDone("stopped", nil))
+	if got := eff.served("stopped"); got != 2 {
+		t.Errorf("served(stopped)=%d want 2, the joiner included", got)
+	}
+}
+
+// flipPlanner evicts nothing on its first call and later on every one after,
+// as when another model starts between two reads of what is running.
+type flipPlanner struct {
+	calls int
+	later []string
+}
+
+func (p *flipPlanner) EvictionFor(string, []string) []string {
+	p.calls++
+	if p.calls > 1 {
+		return p.later
+	}
+	return nil
+}
+
+func (p *flipPlanner) OnSwapStart(string, []string) {}
+
+// TestFIFO_NoStartAfterAdmission pins that a request which may not start a
+// model is still refused, rather than swapped in, when what is running
+// changes after it was admitted.
+func TestFIFO_NoStartAfterAdmission(t *testing.T) {
+	eff := newFakeEffects()
+	eff.states["a"] = process.StateReady
+	eff.states["b"] = process.StateReady
+	s := newFIFO(&flipPlanner{later: []string{"b"}}, eff)
+
+	r := noStartReq("a")
+	s.OnRequest(r)
+	assertAdmitted(t, r)
+	if len(eff.starts) != 0 {
+		t.Fatalf("started a swap for a request that may not: %v", eff.starts)
+	}
+	if got := eff.errored("a"); got != 1 {
+		t.Fatalf("errored(a)=%d want 1", got)
+	}
+	assertNotLoaded(t, eff.grants[len(eff.grants)-1].err)
+}

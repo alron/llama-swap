@@ -394,6 +394,8 @@ What each method must do:
 
 - **`OnRequest(req)`** — every request must resolve to exactly one of: granted, errored, joined (piggybacks an in-flight swap), queued, or swap-started. No request may be silently dropped.
 
+- **`HandlerReq.NoStart`** — a request that may not start a model (an `auth.access` key with `load: false`). It may only be granted on the fast path or join an in-flight swap; one that would be queued or start a swap gets `swaputil.NotLoadedError`, before admission where possible.
+
 - **`OnSwapDone(ev)`** — ignore a completion whose generation does not match the active swap. Otherwise, release its cancellation resources, deliver the result to every waiter that joined this swap (grant on success, error on `ev.Err`), drop the swap from active tracking, then re-examine anything queued — a finished swap may have unblocked it.
 
 - **`OnServeDone(ev)`** — decrement the model's in-flight count; when it hits zero, re-examine the queue. Do **not** clear in-flight counts by hand; the handlers post their own `ServeDoneEvent`s on return.
