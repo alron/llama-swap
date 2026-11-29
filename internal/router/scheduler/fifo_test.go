@@ -5,9 +5,13 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/mostlygeek/llama-swap/internal/auth"
+	"github.com/mostlygeek/llama-swap/internal/auth/basic"
 	"github.com/mostlygeek/llama-swap/internal/config"
 	"github.com/mostlygeek/llama-swap/internal/logmon"
 	"github.com/mostlygeek/llama-swap/internal/process"
@@ -1078,5 +1082,38 @@ func TestFIFO_Evictions(t *testing.T) {
 	}
 	if len(eff.starts) != startsBefore || len(eff.stops) != 0 {
 		t.Errorf("Evictions must not start or stop anything")
+	}
+}
+
+// TestFIFO_LogsWhoStartsASwap pins the info line a swap logs as it starts:
+// the model, the named key whose request started it, and what it unloads;
+// no key for a request without a named one; and nothing for a request
+// served or joined without a swap of its own.
+func TestFIFO_LogsWhoStartsASwap(t *testing.T) {
+	eff := newFakeEffects()
+	eff.states["a"] = process.StateStopped
+	eff.states["b"] = process.StateReady
+	log := logmon.NewWriter(io.Discard)
+	s := NewFIFO("test", log, &stubPlanner{evict: map[string][]string{"a": {"b"}}}, config.FifoConfig{}, nil, eff)
+
+	// The key's name, as the auth chain records it for the request.
+	var ctx context.Context
+	chain := auth.NewChain(basic.New(config.Keys{{Name: "dean", Value: "dean-key"}}, nil))
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	r.Header.Set("Authorization", "Bearer dean-key")
+	chain.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { ctx = r.Context() })).ServeHTTP(httptest.NewRecorder(), r)
+
+	named := req("a")
+	named.Ctx = ctx
+	s.OnRequest(named)
+	s.OnRequest(req("a")) // joins the swap, logs nothing
+	if got, want := string(log.GetHistory()), "<a> loading key=dean unloading=b\n"; !strings.HasSuffix(got, want) || strings.Count(got, "<a>") != 1 {
+		t.Errorf("log = %q, want one line ending %q", got, want)
+	}
+
+	eff.states["c"] = process.StateStopped
+	s.OnRequest(req("c"))
+	if got := string(log.GetHistory()); !strings.HasSuffix(got, "<c> loading\n") {
+		t.Errorf("a swap for a request without a named key logged %q, want no key", got)
 	}
 }

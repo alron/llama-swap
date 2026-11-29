@@ -265,6 +265,17 @@ With named keys, the HTTP request log line ends with `key=<name>`, and an
 activity row records the name in its metadata as `key`. Unnamed keys add
 nothing, so the log line keeps its format.
 
+The proxy log also names the key whose request loads a model, and the models
+the load unloads to make room:
+
+```
+[INFO] <qwen3-coder> loading key=alice unloading=gemma4-e2b
+```
+
+A load another request was already waiting on logs nothing more, and one with
+no named key behind it, such as a preload, logs no `key`. A peer logs its own
+loads, under the name it gives the key this instance sends it.
+
 The proxy log, which reaches stdout by default, gets one line per auth event:
 
 ```

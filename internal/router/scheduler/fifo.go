@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/mostlygeek/llama-swap/internal/auth"
 	"github.com/mostlygeek/llama-swap/internal/config"
 	"github.com/mostlygeek/llama-swap/internal/logmon"
 	"github.com/mostlygeek/llama-swap/internal/process"
@@ -415,8 +417,31 @@ func (s *FIFO) startSwap(initial HandlerReq, evict, running []string) {
 		waiters:    []HandlerReq{initial},
 	}
 	s.active[initial.Model] = sw
+	s.logSwap(initial, evict)
 	s.planner.OnSwapStart(initial.Model, running)
 	sw.cancel = s.effects.StartSwap(initial.Model, sw.generation, evict)
+}
+
+// logSwap writes the one info line a swap gets as it starts: the model, the
+// named key whose request started it, and the models it stops. So the proxy
+// log says who loaded a model, and who unloaded another one by doing so. A
+// request without a named key, such as a preload, logs no key.
+func (s *FIFO) logSwap(req HandlerReq, evict []string) {
+	var b strings.Builder
+	if state, _ := s.effects.ModelState(req.Model); state == process.StateReady {
+		fmt.Fprintf(&b, "<%s> stays loaded", req.Model)
+	} else {
+		fmt.Fprintf(&b, "<%s> loading", req.Model)
+	}
+	if req.Ctx != nil {
+		if who := auth.Who(req.Ctx); who != "" {
+			fmt.Fprintf(&b, " key=%s", who)
+		}
+	}
+	if len(evict) > 0 {
+		fmt.Fprintf(&b, " unloading=%s", strings.Join(evict, ","))
+	}
+	s.logger.Infof("%s", b.String())
 }
 
 // enqueue inserts req into the queue in priority order: it goes just before the
