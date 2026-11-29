@@ -68,6 +68,7 @@ func (s *Server) handleAPIPause(w http.ResponseWriter, r *http.Request) {
 	s.pause.transition.Lock()
 	defer s.pause.transition.Unlock()
 	s.setPaused(true)
+	s.logUnload(r)
 	s.local.Unload(0)
 	writePauseState(w, true)
 }

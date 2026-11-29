@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mostlygeek/llama-swap/internal/auth"
 	"github.com/mostlygeek/llama-swap/internal/config"
 	"github.com/mostlygeek/llama-swap/internal/event"
 	"github.com/mostlygeek/llama-swap/internal/hint"
@@ -347,9 +348,33 @@ type runningModel struct {
 // handleUnload stops every running local process. Peer models are remote and
 // unaffected.
 func (s *Server) handleUnload(w http.ResponseWriter, r *http.Request) {
+	s.logUnload(r)
 	s.local.Unload(0)
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("OK"))
+}
+
+// logUnload writes, for an unload r asked for, one line per model it stops,
+// all running ones when models is empty, naming the key that asked, as the
+// scheduler does for a load. A model that is not running gets no line, since
+// there is nothing to stop.
+func (s *Server) logUnload(r *http.Request, models ...string) {
+	running := s.local.RunningModels()
+	if len(models) == 0 {
+		for id := range running {
+			models = append(models, id)
+		}
+		sort.Strings(models)
+	}
+	key := ""
+	if who := auth.Who(r.Context()); who != "" {
+		key = " key=" + who
+	}
+	for _, id := range models {
+		if _, ok := running[id]; ok {
+			s.logs.ProxyLogs.Infof("<%s> unloading%s", id, key)
+		}
+	}
 }
 
 // handleRunning lists local processes that are not stopped, joining each model

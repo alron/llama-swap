@@ -266,15 +266,18 @@ activity row records the name in its metadata as `key`. Unnamed keys add
 nothing, so the log line keeps its format.
 
 The proxy log also names the key whose request loads a model, and the models
-the load unloads to make room:
+the load unloads to make room, and the key that unloads models from the UI or
+API (one model, all of them, `/unload`, or pausing):
 
 ```
 [INFO] <qwen3-coder> loading key=alice unloading=gemma4-e2b
+[INFO] <qwen3-coder> unloading key=admin
 ```
 
-A load another request was already waiting on logs nothing more, and one with
-no named key behind it, such as a preload, logs no `key`. A peer logs its own
-loads, under the name it gives the key this instance sends it.
+A load another request was already waiting on logs nothing more, an unload
+logs only the models that were running, and with no named key behind it, such
+as a preload, neither logs a `key`. A peer logs its own loads, under the name
+it gives the key this instance sends it.
 
 The proxy log, which reaches stdout by default, gets one line per auth event:
 

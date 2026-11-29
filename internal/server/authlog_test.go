@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mostlygeek/llama-swap/internal/config"
+	"github.com/mostlygeek/llama-swap/internal/process"
 )
 
 // proxyLog returns what s has written to the proxy log so far.
@@ -188,5 +189,55 @@ func TestServer_AuthLogLimits(t *testing.T) {
 		if strings.HasPrefix(line, "[INFO] Request forged") {
 			t.Errorf("a request path forged a log line: %q", line)
 		}
+	}
+}
+
+// TestServer_UnloadLogsTheKey pins the line each unload a request asks for
+// writes per running model, naming the key, on every route that unloads:
+// one model, all of them, GET /unload and pausing. A model that is not
+// running gets none, and without a named key the line has no key.
+func TestServer_UnloadLogsTheKey(t *testing.T) {
+	cfg, err := config.LoadConfigFromReader(strings.NewReader(`
+models:
+  m1: {cmd: "echo ${PORT}"}
+  m2: {cmd: "echo ${PORT}"}
+  m3: {cmd: "echo ${PORT}"}
+auth:
+  use: [basic]
+  settings:
+    basic: {admin: admin-key}
+`))
+	if err != nil {
+		t.Fatalf("LoadConfigFromReader: %v", err)
+	}
+	local := newStubRouter([]string{"m1", "m2", "m3"}, "ok")
+	local.running = map[string]process.ProcessState{"m1": process.StateReady, "m2": process.StateReady}
+	s := newTestServerWithConfig(cfg, local, newStubRouter(nil, ""))
+	unload := func(method, path string) string {
+		before := len(proxyLog(s))
+		serveAs(s, "admin-key", httptest.NewRequest(method, path, nil))
+		return proxyLog(s)[before:]
+	}
+
+	if got := unload(http.MethodPost, "/api/models/unload/m1"); !strings.Contains(got, "<m1> unloading key=admin") || strings.Contains(got, "<m2>") {
+		t.Errorf("unloading m1 logged %q", got)
+	}
+	if got := unload(http.MethodPost, "/api/models/unload/m3"); strings.Contains(got, "unloading") {
+		t.Errorf("unloading m3, which is not running, logged %q", got)
+	}
+	for _, c := range []struct{ method, path string }{
+		{http.MethodPost, "/api/models/unload"},
+		{http.MethodGet, "/unload"},
+		{http.MethodPost, "/api/models/pause"},
+	} {
+		if got := unload(c.method, c.path); !strings.Contains(got, "<m1> unloading key=admin") || !strings.Contains(got, "<m2> unloading key=admin") || strings.Contains(got, "<m3>") {
+			t.Errorf("%s %s logged %q, want a line for each running model", c.method, c.path, got)
+		}
+	}
+
+	anon := newTestServerWithConfig(config.Config{Models: cfg.Models}, local, newStubRouter(nil, ""))
+	anon.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/models/unload/m1", nil))
+	if got := proxyLog(anon); !strings.Contains(got, "<m1> unloading\n") {
+		t.Errorf("without a named key, unloading m1 logged %q, want no key", got)
 	}
 }
