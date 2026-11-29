@@ -60,6 +60,10 @@ export const uiConfig = writable<UIConfig>(defaultUIConfig());
 export const helpAgentEnabled = derived(uiConfig, ($uiConfig) => !$uiConfig.helpagent?.disable);
 /** True when auth.use is form, which gives the UI a logout button. */
 export const formLoginEnabled = derived(uiConfig, ($uiConfig) => !!$uiConfig.auth?.formLogin);
+/** True for a key auth.access limits: its UI shows only its models and requests, and no controls. */
+export const authLimited = derived(uiConfig, ($uiConfig) => !!$uiConfig.auth?.limited);
+/** The name of the key in use, or "" for an unnamed one. */
+export const authKey = derived(uiConfig, ($uiConfig) => $uiConfig.auth?.key ?? "");
 export const performanceEnabled = writable<boolean>(false);
 export const tailcatStatus = writable<TailcatStatus>({ enabled: false, address: "", models: [] });
 export const versionInfo = writable<VersionInfo>({
@@ -122,8 +126,6 @@ export function enableAPIEvents(enabled: boolean): void {
       inferencePaused.set(false);
       retryCount = 0;
       connectionState.set("connected");
-      void fetchProfiles().catch((error) => console.error(error));
-      void fetchTailcatStatus().catch((error) => console.error(error));
     };
 
     apiEventSource.onmessage = (e: MessageEvent) => {
@@ -204,7 +206,15 @@ export function handleAPIEventMessage(data: string): void {
     }
 
     case "uiConfig": {
-      uiConfig.set(JSON.parse(message.data) as UIConfig);
+      const config = JSON.parse(message.data) as UIConfig;
+      uiConfig.set(config);
+      // It arrives once, in each connection's initial payload. A key
+      // auth.access limits cannot read profiles or Tailcat, so it does not
+      // ask.
+      if (!config.auth?.limited) {
+        void fetchProfiles().catch((error) => console.error(error));
+        void fetchTailcatStatus().catch((error) => console.error(error));
+      }
       break;
     }
 

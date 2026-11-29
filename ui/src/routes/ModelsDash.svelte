@@ -15,6 +15,7 @@
     refreshPeer,
     setActiveProfile,
     pendingProfileSwitch,
+    authLimited,
   } from "../stores/api";
   import { loadingMessage, loadingPercent, statusDotColor } from "../stores/modelLoad";
   import {
@@ -49,6 +50,8 @@
   // A fresh status replaces any manual refresh error: its lastError is the
   // current word on the catalog, failure or recovery.
   async function loadPeerStatus(): Promise<void> {
+    // Peer status is not for keys auth.access limits.
+    if ($authLimited) return;
     try {
       const peers = await fetchPeers();
       peerStatus = Object.fromEntries(peers.map((p) => [p.id, p]));
@@ -246,7 +249,7 @@
     {#if model.unlisted}
       <Tag class="px-1.5 text-[0.625rem] uppercase">unlisted</Tag>
     {/if}
-    {#if !model.peerID}
+    {#if !model.peerID && !$authLimited}
       <a
         href={modelServerPath(model.id)}
         target="_blank"
@@ -257,7 +260,9 @@
       >
         <ExternalLink class="size-4" />
       </a>
-      <ModelLoadButton {model} />
+      {#if !$authLimited}
+        <ModelLoadButton {model} />
+      {/if}
     {/if}
     {#if percent !== undefined}
       <!-- Loading progress; the percentage next to the state carries it for screen readers. -->
@@ -342,6 +347,7 @@
                   <span class="text-destructive min-w-0 truncate text-xs" title={refreshError}>{refreshError}</span>
                 {/if}
               </button>
+              {#if !$authLimited}
               <Button
                 variant="ghost"
                 size="icon"
@@ -353,6 +359,7 @@
               >
                 <RefreshCw class={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
               </Button>
+              {/if}
             </div>
             {#if !peerCollapsed}
               <div class="divide-y border-t">
@@ -543,6 +550,7 @@
           </span>
         </div>
         <div class="flex items-center gap-2 sm:ml-auto">
+          {#if !$authLimited}
           <Button
             variant="outline"
             size="sm"
@@ -576,6 +584,7 @@
             {/if}
             Unload All
           </Button>
+          {/if}
           {@render displayOptions()}
         </div>
       </div>

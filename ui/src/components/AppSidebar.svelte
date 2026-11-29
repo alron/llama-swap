@@ -7,7 +7,7 @@
   import { toggleTheme, themeMode, appTitle } from "../stores/theme";
   import { currentRoute } from "../stores/route";
   import { playgroundActivity, docsAgentStreaming } from "../stores/playgroundActivity";
-  import { performanceEnabled, models, tailcatStatus, helpAgentEnabled, formLoginEnabled } from "../stores/api";
+  import { performanceEnabled, models, tailcatStatus, helpAgentEnabled, formLoginEnabled, authLimited, authKey } from "../stores/api";
   import { logout } from "../lib/session";
   import { showUnlistedModels, groupByClass } from "../stores/modelDisplay";
   import { modelsMenuOpen, peersMenuOpen, modelsGroupsCollapsed } from "../stores/sidebar";
@@ -357,16 +357,18 @@
             {@render peersMenuItem()}
           {/if}
 
-          <Sidebar.MenuItem>
-            <Sidebar.MenuButton isActive={isActive("/logs", $currentRoute)} tooltipContent="Logs">
-              {#snippet child({ props })}
-                <a href="/logs" use:link {...props}>
-                  <ScrollText />
-                  <span>Logs</span>
-                </a>
-              {/snippet}
-            </Sidebar.MenuButton>
-          </Sidebar.MenuItem>
+          {#if !$authLimited}
+            <Sidebar.MenuItem>
+              <Sidebar.MenuButton isActive={isActive("/logs", $currentRoute)} tooltipContent="Logs">
+                {#snippet child({ props })}
+                  <a href="/logs" use:link {...props}>
+                    <ScrollText />
+                    <span>Logs</span>
+                  </a>
+                {/snippet}
+              </Sidebar.MenuButton>
+            </Sidebar.MenuItem>
+          {/if}
 
           {#if $performanceEnabled}
             <Sidebar.MenuItem>
@@ -381,16 +383,18 @@
             </Sidebar.MenuItem>
           {/if}
 
-          <Sidebar.MenuItem>
-            <Sidebar.MenuButton isActive={isActive("/hardware", $currentRoute)} tooltipContent="Hardware">
-              {#snippet child({ props })}
-                <a href="/hardware" use:link {...props}>
-                  <Cpu />
-                  <span>Hardware</span>
-                </a>
-              {/snippet}
-            </Sidebar.MenuButton>
-          </Sidebar.MenuItem>
+          {#if !$authLimited}
+            <Sidebar.MenuItem>
+              <Sidebar.MenuButton isActive={isActive("/hardware", $currentRoute)} tooltipContent="Hardware">
+                {#snippet child({ props })}
+                  <a href="/hardware" use:link {...props}>
+                    <Cpu />
+                    <span>Hardware</span>
+                  </a>
+                {/snippet}
+              </Sidebar.MenuButton>
+            </Sidebar.MenuItem>
+          {/if}
         </Sidebar.Menu>
       </Sidebar.GroupContent>
     </Sidebar.Group>
@@ -442,7 +446,7 @@
         <span class="sr-only">Toggle theme</span>
       </Button>
       {#if $formLoginEnabled}
-        <Button variant="ghost" size="icon" onclick={logout} title="Log out">
+        <Button variant="ghost" size="icon" onclick={logout} title={$authKey ? `Log out (${$authKey})` : "Log out"}>
           <LogOut />
           <span class="sr-only">Log out</span>
         </Button>

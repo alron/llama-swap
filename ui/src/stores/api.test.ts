@@ -24,6 +24,8 @@ import {
   pendingProfileSwitch,
   tailcatStatus,
   uiConfig,
+  authLimited,
+  authKey,
   helpAgentEnabled,
 } from "./api";
 
@@ -190,6 +192,31 @@ describe("api store event handling", () => {
     }));
     expect(get(uiConfig).activity.session_id).toEqual(["X-Trace-ID"]);
     expect(get(helpAgentEnabled)).toBe(true);
+  });
+
+  it("asks a key auth.access limits for neither profiles nor Tailcat", () => {
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      handleAPIEventMessage(JSON.stringify({
+        type: "uiConfig",
+        data: JSON.stringify({ activity: { session_id: [] }, auth: { formLogin: true, key: "alice", limited: true } }),
+      }));
+      expect(get(authLimited)).toBe(true);
+      expect(get(authKey)).toBe("alice");
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      handleAPIEventMessage(JSON.stringify({
+        type: "uiConfig",
+        data: JSON.stringify({ activity: { session_id: [] }, auth: { formLogin: true } }),
+      }));
+      expect(get(authLimited)).toBe(false);
+      const urls = fetchMock.mock.calls.map((call) => String((call as unknown[])[0]));
+      expect(urls.some((url) => url.includes("/api/profiles"))).toBe(true);
+      expect(urls.some((url) => url.includes("/api/tailcat"))).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("hides Help when the config sets helpagent.disable", () => {

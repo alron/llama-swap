@@ -1,6 +1,6 @@
 <script lang="ts">
   import { params } from "svelte-spa-router";
-  import { models } from "../stores/api";
+  import { models, authLimited } from "../stores/api";
   import { loadingMessage, loadingPercent, statusDotColor } from "../stores/modelLoad";
   import type { Model } from "../lib/types";
   import ModelLoadButton from "../components/ModelLoadButton.svelte";
@@ -83,7 +83,7 @@
             </div>
           </div>
           <div class="flex shrink-0 items-center gap-2">
-            {#if !model.peerID}
+            {#if !model.peerID && !$authLimited}
               <a
                 href={modelServerPath(resolvedId)}
                 target="_blank"
@@ -131,7 +131,9 @@
     <Tabs value="activity" class="min-h-[min(20rem,70vh)] flex-1">
       <TabsList variant="line">
         <TabsTrigger value="activity">Activity</TabsTrigger>
-        <TabsTrigger value="logs">Logs</TabsTrigger>
+        {#if !$authLimited}
+          <TabsTrigger value="logs">Logs</TabsTrigger>
+        {/if}
         <TabsTrigger value="details">Details</TabsTrigger>
       </TabsList>
 
@@ -142,7 +144,9 @@
 
       <!-- Logs -->
       <TabsContent value="logs" class="min-h-0 flex-1">
-        <ModelLogsTab modelId={resolvedId} />
+        {#if !$authLimited}
+          <ModelLogsTab modelId={resolvedId} />
+        {/if}
       </TabsContent>
 
       <!-- Details -->

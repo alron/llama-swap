@@ -22,6 +22,7 @@
     resumeInference,
     setActiveProfile,
     pendingProfileSwitch,
+    authLimited,
   } from "./stores/api";
   import { initScreenWidth, initSystemThemeListener, isDarkMode, themeName, appTitle, connectionState } from "./stores/theme";
   import { currentRoute } from "./stores/route";
@@ -162,6 +163,13 @@
     if (!$helpAgentEnabled && $currentRoute === "/help") replace("/");
   });
 
+  // A key auth.access limits can reach only its models and its own
+  // requests; a bookmarked page beyond that goes to Models.
+  const limitedRoutes = ["/logs", "/performance", "/hardware", "/tailcat"];
+  $effect(() => {
+    if ($authLimited && limitedRoutes.includes($currentRoute)) replace("/models");
+  });
+
   onMount(() => {
     const cleanupScreenWidth = initScreenWidth();
     const cleanupSystemTheme = initSystemThemeListener();
@@ -190,8 +198,9 @@
     >
       <Pause class="size-4 shrink-0" />
       <span class="truncate">
-        Inference is paused.<span class="hidden sm:inline">{" "}All inference requests are rejected until you resume.</span>
+        Inference is paused.<span class="hidden sm:inline">{" "}All inference requests are rejected until {$authLimited ? "it is resumed" : "you resume"}.</span>
       </span>
+      {#if !$authLimited}
       <button
         type="button"
         class="ml-1 flex h-6 shrink-0 items-center gap-1 rounded-md border border-black/30 bg-white/80 px-2 text-xs font-medium text-black hover:bg-white disabled:opacity-60"
@@ -205,6 +214,7 @@
         {/if}
         Resume
       </button>
+      {/if}
     </div>
   {/if}
   <Sidebar.Provider

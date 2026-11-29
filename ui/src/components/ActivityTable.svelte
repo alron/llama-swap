@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ActivityLogEntry, InflightRequestEntry, ReqRespCapture } from "../lib/types";
-  import { cancelInflightRequest, getCapture, uiConfig } from "../stores/api";
+  import { cancelInflightRequest, getCapture, uiConfig, authLimited } from "../stores/api";
   import { persistentStore } from "../stores/persistent";
   import { flip } from "svelte/animate";
   import { tick } from "svelte";
@@ -798,6 +798,7 @@
               {#each visibleInflightColumns as columnId (columnId)}
                 <Table.Cell class={inflightTdClass}>
                   {#if columnId === "cancel"}
+                    {#if !$authLimited}
                     <Button
                       variant="ghost"
                       size="icon-sm"
@@ -809,6 +810,7 @@
                     >
                       <CircleX class="size-4" />
                     </Button>
+                    {/if}
                   {:else if columnId === "elapsed"}
                     <span class="font-mono text-xs tabular-nums">
                       {formatInflightElapsed(request, inflightNowMs)}

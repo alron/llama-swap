@@ -172,9 +172,15 @@ export interface UIConfig {
   helpagent?: {
     disable: boolean;
   };
-  /** formLogin is set by auth.use: [form] and shows the logout button. */
+  /**
+   * formLogin is set by auth.use: [form] and shows the logout button. key is
+   * the name of the key in use, when it has one, and limited is set for a
+   * key auth.access limits, whose UI hides what it cannot reach.
+   */
   auth?: {
     formLogin: boolean;
+    key?: string;
+    limited?: boolean;
   };
 }
 
