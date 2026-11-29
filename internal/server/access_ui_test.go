@@ -237,7 +237,7 @@ func (r *statusRouter) RunningModels() map[string]process.ProcessState {
 func (r *statusRouter) RunningStatus() map[string]process.Status {
 	out := map[string]process.Status{}
 	for id, state := range r.RunningModels() {
-		out[id] = process.Status{State: state}
+		out[id] = process.Status{State: state, ReadySince: r.readySince[id]}
 	}
 	return out
 }
@@ -297,7 +297,9 @@ func listenEvents(t *testing.T, base, key string) *eventLog {
 // cannot use, sends a UI key's stream nothing, while its own changes still
 // reach it.
 func TestServer_AccessUIEventsOfOthers(t *testing.T) {
-	local := &statusRouter{stubRouter: newStubRouter([]string{"m1", "m2"}, "ok"), states: map[string]process.ProcessState{}}
+	// m1 is running, so every payload carries its growing uptime.
+	local := &statusRouter{stubRouter: newStubRouter([]string{"m1", "m2"}, "ok"), states: map[string]process.ProcessState{"m1": process.StateReady}}
+	local.readySince = map[string]time.Time{"m1": time.Now().Add(-time.Minute)}
 	s := uiServerWith(t, local)
 	front := httptest.NewServer(s)
 	// Closes after the stream does: cleanups run last first.

@@ -693,9 +693,20 @@ func (s *Server) handleAPIEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if limited {
+				// Uptime grows between any two payloads; the UI counts it on
+				// from the last one, so it does not make a change.
+				comparable := make([]apiModel, len(models))
+				for i, m := range models {
+					m.UptimeMs = 0
+					comparable[i] = m
+				}
+				seen, err := json.Marshal(comparable)
+				if err != nil {
+					return
+				}
 				mu.Lock()
-				unchanged := string(data) == lastModels
-				lastModels = string(data)
+				unchanged := string(seen) == lastModels
+				lastModels = string(seen)
 				mu.Unlock()
 				if unchanged {
 					return
