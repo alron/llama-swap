@@ -3,7 +3,7 @@ title: API keys, access control, and keeping secrets out of your config
 summary: apiKeys or the auth block; named keys can be limited to models with auth.access; auth.use form gives browsers a login page; auth.throttle slows down guessing.
 category: guides
 tags: [security, api-keys, auth, secrets, env, rate-limit, users, permissions, access-control, login, password-manager, session, cookie, per-key, model-access, audit, fail2ban, logging]
-config_keys: [apiKeys, auth, auth.use, auth.settings.basic, auth.access, auth.access.*.models, auth.throttle, auth.throttle.failures, auth.throttle.window, auth.throttle.delay, auth.settings.form.keys, auth.settings.form.sessionTTL, auth.settings.form.sessionMaxLifetime, auth.settings.form.sessionSecret, macros, peers.*.apiKey, models.*.env]
+config_keys: [apiKeys, auth, auth.use, auth.settings.basic, auth.access, auth.access.*.models, auth.access.*.load, auth.throttle, auth.throttle.failures, auth.throttle.window, auth.throttle.delay, auth.settings.form.keys, auth.settings.form.sessionTTL, auth.settings.form.sessionMaxLifetime, auth.settings.form.sessionSecret, macros, peers.*.apiKey, models.*.env]
 updated: 2026-11-27
 ---
 
@@ -248,6 +248,12 @@ Things to know:
   remove the field with `peers.<id>.filters.stripParams`. A gateway that picks
   the model from a request header cannot be guarded this way; do not give
   limited keys a peer like that.
+- **`load: false` makes a read-only consumer.** The key may use its models
+  only while they are running: a request for a stopped one gets `409` rather
+  than starting it and swapping others out. It applies after selectors and
+  profiles pick a model, and only to this instance's models; a peer loads by
+  its own rules. With `models: ["*"]` it may use whatever happens to be
+  loaded.
 - **Name every key or none.** A list of keys is anonymous: those keys have
   full access and `access` cannot refer to them. `apiKeys` cannot be named and
   cannot be combined with `auth`, so move the keys into `auth.settings`.

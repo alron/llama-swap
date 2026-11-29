@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/mostlygeek/llama-swap/internal/config"
+	"github.com/mostlygeek/llama-swap/internal/process"
 )
 
 // accessServer is a server with models m1 (alias m1-alias) and m2 and two
@@ -454,5 +455,42 @@ func TestServer_AccessDropsUpgradeOffers(t *testing.T) {
 	}
 	if got.Get("Upgrade") != "" || got.Get("HTTP2-Settings") != "" || strings.Contains(strings.ToLower(got.Get("Connection")), "upgrade") {
 		t.Errorf("upstream got Upgrade=%q HTTP2-Settings=%q Connection=%q; want the offer gone", got.Get("Upgrade"), got.Get("HTTP2-Settings"), got.Get("Connection"))
+	}
+}
+
+// TestServer_AccessLoadFalse pins load: false: the key may use a model only
+// while it is running, and gets a 409 rather than starting one, while a key
+// without the limit still starts it.
+func TestServer_AccessLoadFalse(t *testing.T) {
+	cfg, err := config.LoadConfigFromReader(strings.NewReader(`
+models:
+  m1:
+    cmd: echo ${PORT}
+  m2:
+    cmd: echo ${PORT}
+auth:
+  use: [basic]
+  settings:
+    basic: {admin: admin-key, alice: alice-key}
+  access:
+    alice:
+      models: ["*"]
+      load: false
+`))
+	if err != nil {
+		t.Fatalf("LoadConfigFromReader: %v", err)
+	}
+	local := newStubRouter([]string{"m1", "m2"}, "ok")
+	local.running = map[string]process.ProcessState{"m1": process.StateReady}
+	s := newTestServerWithConfig(cfg, local, newStubRouter(nil, ""))
+
+	if w := serveAs(s, "alice-key", chat("m1")); w.Code != http.StatusOK {
+		t.Errorf("running model: status = %d, want 200", w.Code)
+	}
+	if w := serveAs(s, "alice-key", chat("m2")); w.Code != http.StatusConflict {
+		t.Errorf("stopped model: status = %d, want 409; body = %q", w.Code, w.Body.String())
+	}
+	if w := serveAs(s, "admin-key", chat("m2")); w.Code != http.StatusOK {
+		t.Errorf("admin, stopped model: status = %d, want 200", w.Code)
 	}
 }

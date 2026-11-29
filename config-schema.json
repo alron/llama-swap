@@ -883,6 +883,11 @@
                                     "minLength": 1
                                 },
                                 "description": "Models the key may use, by any name a client can send: a model ID, alias, selector, profile pin or peer model (peerID/model). A model's aliases count as the model. \"*\" allows every model."
+                            },
+                            "load": {
+                                "type": "boolean",
+                                "default": true,
+                                "description": "Whether the key's requests may start one of this instance's models, swapping others out. false keeps it to models already running: a request for a stopped one gets a 409. Peers load by their own rules."
                             }
                         },
                         "required": [

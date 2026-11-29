@@ -135,6 +135,17 @@ type AccessConfig struct {
 	// alias, selector, profile pin or peer model. A model's aliases count as
 	// the model. "*" allows every model.
 	Models []string `yaml:"models"`
+
+	// Load is whether the key's requests may start one of this instance's
+	// models, and so swap others out. False keeps it to models already
+	// running: a read-only consumer. Not set means true; read it with
+	// MayLoad.
+	Load *bool `yaml:"load"`
+}
+
+// MayLoad reports whether the key's requests may start a model.
+func (e AccessConfig) MayLoad() bool {
+	return e.Load == nil || *e.Load
 }
 
 type AuthSettings struct {

@@ -17,6 +17,7 @@ import (
 	"github.com/mostlygeek/llama-swap/internal/auth"
 	"github.com/mostlygeek/llama-swap/internal/chain"
 	"github.com/mostlygeek/llama-swap/internal/config"
+	"github.com/mostlygeek/llama-swap/internal/process"
 	"github.com/mostlygeek/llama-swap/internal/swaputil"
 	"github.com/tidwall/gjson"
 )
@@ -76,6 +77,37 @@ func createAccessModelMiddleware(cfg config.Config, report auth.Reporter) chain.
 			if err != nil || !entry.AllowsModel(cfg, model) {
 				report.Report(r, auth.Event{Kind: auth.AccessDenied, Who: who, Model: model})
 				swaputil.SendResponse(w, r, http.StatusForbidden, fmt.Sprintf("forbidden: this key may not use model %q", model))
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// createAccessLoadMiddleware keeps a key with load: false to models already
+// running. It runs once the request's model is resolved, after profiles and
+// selectors, so a selector picking a stopped model is refused too. A request
+// for a stopped model gets the 409 upstream.ignorePaths gives, instead of
+// starting it and swapping others out. Peers load models by their own rules.
+func createAccessLoadMiddleware(s *Server, report auth.Reporter) chain.Middleware {
+	limitsLoading := false
+	for _, entry := range s.cfg.EffectiveAuth().Access {
+		limitsLoading = limitsLoading || !entry.MayLoad()
+	}
+	if !limitsLoading {
+		return passThrough
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			entry, limited := accessFor(s.cfg, r)
+			data, ok := swaputil.ReadContext(r.Context())
+			if !limited || entry.MayLoad() || !ok || !s.local.Handles(data.ModelID) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if state, running := s.local.RunningModels()[data.ModelID]; !running || state != process.StateReady {
+				report.Report(r, auth.Event{Kind: auth.AccessDenied, Who: auth.Who(r.Context()), Model: data.ModelID})
+				swaputil.SendResponse(w, r, http.StatusConflict, fmt.Sprintf("model %s is not loaded, and this key may only use models that are", data.ModelID))
 				return
 			}
 			next.ServeHTTP(w, r)

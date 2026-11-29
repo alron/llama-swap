@@ -279,6 +279,9 @@ apiKeys:
 #   access:
 #     alice:
 #       models: [llama, qwen-coder]
+#       # load: whether alice's requests may start a model; default true
+#       # - false: only models already running, else a 409
+#       load: false
 
 # security: settings that control who may talk to llama-swap
 # - optional, omit the whole block to allow any origin (the legacy default)
