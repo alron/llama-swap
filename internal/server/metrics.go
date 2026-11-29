@@ -215,13 +215,17 @@ func (mp *metricsMonitor) Close() error {
 }
 
 // activitySource returns connection metadata for activity records. It
-// prefers Tailcat's authenticated source, then falls back to the
-// X-Forwarded-For/X-Real-IP headers (prefixed with "xff:" since a proxy
-// header is client-supplied and can be spoofed), and finally the raw
-// connection address.
+// prefers Tailcat's authenticated source. With security.trustedProxies it is
+// then the address proxyTrust found, as good as the proxy listed for it.
+// Without, it falls back to the X-Forwarded-For/X-Real-IP headers (prefixed
+// with "xff:" since a proxy header is client-supplied and can be spoofed),
+// and finally the raw connection address.
 func activitySource(r *http.Request) string {
 	if source, ok := tailcat.SourceFromContext(r.Context()); ok {
 		return source
+	}
+	if c, ok := r.Context().Value(requestClientKey{}).(requestClient); ok {
+		return "ip:" + c.addr
 	}
 	if ip, ok := forwardedIP(r); ok {
 		return "xff:" + ip

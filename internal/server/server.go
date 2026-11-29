@@ -556,7 +556,13 @@ func (s *Server) routes() {
 	}
 
 	s.mux = mux
-	s.handler = chain.New(CreateRequestLogMiddleware(s.logs.HttpLogs), CreateCORSMiddleware(s.cfg), throttle.login).Then(mux)
+	// Decided first, so the request log and everything after it agree on
+	// where a request came from.
+	proxies := newProxyTrust(s.cfg.Security)
+	if proxies != nil {
+		s.logs.ProxyLogs.Infof("security.trustedProxies: forwarded headers are believed from %s", proxies)
+	}
+	s.handler = chain.New(proxies.middleware, CreateRequestLogMiddleware(s.logs.HttpLogs), CreateCORSMiddleware(s.cfg), throttle.login).Then(mux)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

@@ -56,7 +56,9 @@ const (
 //
 // Addresses are those of the connection, with IPv6 counted by /64, the
 // smallest block a host is usually given. Behind a reverse proxy every
-// client has the proxy's address, so one client guessing slows them all.
+// client has the proxy's address, so one client guessing slows them all,
+// unless the proxy is in security.trustedProxies, which gives each client
+// its own address.
 type authThrottle struct {
 	limit  int
 	window time.Duration
@@ -450,12 +452,14 @@ func (t *authThrottle) counting(report auth.Reporter) auth.Reporter {
 }
 
 // throttleAddr is the address the throttle counts r under: the Tailcat node
-// for a Tailcat request, otherwise the connection's, with IPv6 by /64.
+// for a Tailcat request, otherwise the client's as requestAddr finds it, the
+// connection's unless security.trustedProxies says otherwise, with IPv6 by
+// /64.
 func throttleAddr(r *http.Request) string {
 	if node, ok := tailcat.NodeKeyFromContext(r.Context()); ok {
 		return "tailcat:" + node
 	}
-	host := connectionHost(r)
+	host, _ := requestAddr(r)
 	ip, err := netip.ParseAddr(host)
 	if err != nil {
 		return host

@@ -206,9 +206,14 @@ func forwardedIP(r *http.Request) (ip string, ok bool) {
 	return "", false
 }
 
-// clientIP resolves the originating client address, preferring proxy headers
-// over the raw connection address.
+// clientIP resolves the originating client address. With
+// security.trustedProxies it is the address proxyTrust found; without, the
+// legacy reading prefers proxy headers, from anyone, over the raw connection
+// address.
 func clientIP(r *http.Request) string {
+	if c, ok := r.Context().Value(requestClientKey{}).(requestClient); ok {
+		return c.addr
+	}
 	if ip, ok := forwardedIP(r); ok {
 		return ip
 	}

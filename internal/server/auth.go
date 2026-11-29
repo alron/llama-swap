@@ -82,15 +82,21 @@ func CreateRequestContextMiddleware(cfg config.Config) chain.Middleware {
 
 // authLogger writes auth events to the proxy log, which reaches stdout by
 // default, as single lines with a fixed "auth: <event>" prefix so a tool such
-// as fail2ban can match them. addr is always the connection's address; a
-// forwarded address is what the client or a proxy claims, so it is logged
-// apart from it. Every value a client sent is quoted and clipped, and a key
-// is never logged, only its name.
+// as fail2ban can match them. addr is the connection's address, or with
+// security.trustedProxies the client a trusted proxy relayed for, which is
+// then logged as proxy. A forwarded address that was not believed is what
+// the client or a proxy claims, so it is logged apart from addr. Every value
+// a client sent is quoted and clipped, and a key is never logged, only its
+// name.
 func authLogger(log *logmon.Monitor) auth.Reporter {
 	return func(r *http.Request, e auth.Event) {
 		var b strings.Builder
-		fmt.Fprintf(&b, "auth: %s addr=%s", e.Kind, connectionHost(r))
-		if forwarded, ok := forwardedIP(r); ok {
+		addr, proxy := requestAddr(r)
+		fmt.Fprintf(&b, "auth: %s addr=%s", e.Kind, addr)
+		if proxy != "" {
+			fmt.Fprintf(&b, " proxy=%s", proxy)
+		}
+		if forwarded, ok := unverifiedClaim(r); ok {
 			fmt.Fprintf(&b, " forwarded=%q", clip(forwarded))
 		}
 		if node, ok := tailcat.NodeKeyFromContext(r.Context()); ok {

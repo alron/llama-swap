@@ -1156,6 +1156,14 @@
                         ]
                     },
                     "additionalProperties": false
+                },
+                "trustedProxies": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "description": "Reverse proxies, by address or CIDR range, whose X-Forwarded-For, X-Real-IP, X-Forwarded-Host and X-Forwarded-Proto llama-swap believes. From a listed address the client is found by walking X-Forwarded-For from the right past every listed hop, so a chain of proxies works when each is listed; the request log, activity, auth log and auth.throttle then use it. From any other address those headers are dropped, never refused. [] trusts no proxy. Omit it to read them as before: the request log takes the first X-Forwarded-For entry from anyone. List the proxies, not the whole LAN: a client inside a listed range could claim any address."
                 }
             },
             "additionalProperties": false,

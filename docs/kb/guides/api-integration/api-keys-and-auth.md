@@ -183,7 +183,9 @@ Things to know:
 - **Behind a plain-HTTP reverse proxy, pass the host through.** Those checks
   compare `Origin`/`Referer` with `Host` or `X-Forwarded-Host`. A proxy that
   rewrites `Host` and sets neither (nginx's default) makes login fail with a
-  403; with nginx, add `proxy_set_header Host $http_host;`.
+  403; with nginx, add `proxy_set_header Host $http_host;`. With
+  `security.trustedProxies` set, `X-Forwarded-Host` and `X-Forwarded-Proto`
+  count only from a listed proxy.
 - **The login does not stick over plain HTTP if the proxy says HTTPS.** The
   cookie is marked `Secure` when llama-swap serves TLS itself or a proxy sends
   `X-Forwarded-Proto: https`, and browsers then refuse to send it over plain
@@ -288,11 +290,12 @@ in llama-swap's own messages are escaped. Model servers' output is written as
 they printed it, so where `logToStdout` mixes it in, a server that echoes
 client text can write a line of its own.
 
-`addr` is always the address of the connection. Behind a reverse proxy that is
-the proxy, so act on the proxy's own log there instead. A `forwarded="..."`
-field shows the address an `X-Forwarded-For` or `X-Real-IP` header claims;
-anyone can send those headers, so do not trust it unless your proxy replaces
-them.
+`addr` is the address of the connection. Behind a reverse proxy that is the
+proxy, unless it is listed in `security.trustedProxies`: then `addr` is the
+client it relayed for, and `proxy=` names the proxy (see
+[Running behind a reverse proxy](../connectivity/reverse-proxy-subpath.md)).
+A `forwarded="..."` field shows an address an `X-Forwarded-For` or `X-Real-IP`
+header claimed that was not believed; anyone can send those headers.
 
 ## Slowing down guessing
 
@@ -327,9 +330,10 @@ Things to know:
   through a visitor's browser (see [CORS](cors.md)), so a page can send wrong
   ones and slow the visitor's address. Set `security.cors.allowedOrigins` to
   the sites that need the API to stop that.
-- **It counts by the connection's address, and IPv6 by `/64`.** Behind a
-  reverse proxy every client has the proxy's address, so one client guessing
-  slows all of them. There, rate-limit in the proxy instead.
+- **It counts by the client's address, and IPv6 by `/64`.** Behind a reverse
+  proxy every client has the proxy's address, so one client guessing slows all
+  of them, unless the proxy is listed in `security.trustedProxies`, which gives
+  each client its own count.
 - **It is not a firewall.** Many addresses can each guess at their own pace,
   and a restart or config reload forgets the counts. A long random key is
   what actually makes guessing hopeless.

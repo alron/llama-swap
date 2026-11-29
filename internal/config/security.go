@@ -38,6 +38,21 @@ func DefaultCORSAllowedHeaders() []string {
 // SecurityConfig groups settings that control who may talk to llama-swap.
 type SecurityConfig struct {
 	CORS CORSConfig `yaml:"cors"`
+
+	// TrustedProxies lists the reverse proxies, by address or CIDR range,
+	// whose forwarded headers llama-swap believes: X-Forwarded-For and
+	// X-Real-IP for the client's address, X-Forwarded-Host and
+	// X-Forwarded-Proto for how the browser reached it.
+	//
+	// Absent keeps the legacy reading: the request log, activity and
+	// in-flight list take the first X-Forwarded-For entry from anyone, while
+	// the auth log and auth.throttle use the connection's address. Present,
+	// a request from a listed address has its client found by walking
+	// X-Forwarded-For from the right past every listed hop, and every one of
+	// those uses that address; from any other address the forwarded headers
+	// are dropped. An empty list trusts no proxy at all. As with
+	// CORS.AllowedOrigins, nil and empty are told apart.
+	TrustedProxies []string `yaml:"trustedProxies"`
 }
 
 // CORSConfig controls the Access-Control-* headers llama-swap sends.

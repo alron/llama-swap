@@ -295,8 +295,12 @@ func sameOriginRequest(r *http.Request) bool {
 
 // isOwnHost reports whether host, taken from Origin or Referer, names this
 // llama-swap as the browser reached it. Behind a reverse proxy that rewrites
-// Host, the browser's host arrives in X-Forwarded-Host. Trusting that header
-// is safe here: a page cannot set it on the requests it makes a browser send.
+// Host, the browser's host arrives in X-Forwarded-Host. A page on another
+// site can set that header too, where the CORS policy allows it, but its
+// request does not carry the session cookie, which is SameSite=Lax, so it
+// cannot use a session this way. With security.trustedProxies the header
+// only arrives here from a listed proxy: it is removed from every other
+// request before auth runs.
 func isOwnHost(r *http.Request, host string) bool {
 	if strings.EqualFold(host, r.Host) {
 		return true

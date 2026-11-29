@@ -115,6 +115,9 @@ func LoadConfigFromReader(r io.Reader) (Config, error) {
 	if err := config.Security.CORS.Validate(); err != nil {
 		return Config{}, fmt.Errorf("security.cors: %w", err)
 	}
+	if err := validateTrustedProxies(config.Security.TrustedProxies); err != nil {
+		return Config{}, fmt.Errorf("security.trustedProxies: %w", err)
+	}
 
 	if _, _, _, err := ParseLogToStdout(config.LogToStdout); err != nil {
 		return Config{}, err
