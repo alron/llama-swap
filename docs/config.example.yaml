@@ -250,13 +250,15 @@ apiKeys:
 # throttle: slows down guessing keys
 # - off unless failures is set; may also sit beside apiKeys
 # - after failures wrong keys from one address within window seconds, its
-#   requests carrying a key get a 429 until the window ends
-# - counts by connection address: behind a reverse proxy, every client shares
-#   the proxy's, so rate-limit in the proxy there instead
+#   requests carrying a key wait their turn, one key check every delay
+#   seconds, until the window ends; past 32 waiting they get a 429
+# - counts by connection address, IPv6 by /64: behind a reverse proxy, every
+#   client shares the proxy's, so rate-limit in the proxy there instead
 # auth:
 #   throttle:
 #     failures: 10
 #     window: 60
+#     delay: 1
 #
 # named keys, some limited to models:
 # - basic and form keys may be a map of names to keys instead of a list

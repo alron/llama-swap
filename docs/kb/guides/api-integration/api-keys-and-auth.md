@@ -3,7 +3,7 @@ title: API keys, access control, and keeping secrets out of your config
 summary: apiKeys or the auth block; named keys can be limited to models with auth.access; auth.use form gives browsers a login page; auth.throttle slows down guessing.
 category: guides
 tags: [security, api-keys, auth, secrets, env, rate-limit, users, permissions, access-control, login, password-manager, session, cookie, per-key, model-access, audit, fail2ban, logging]
-config_keys: [apiKeys, auth, auth.use, auth.settings.basic, auth.access, auth.access.*.models, auth.throttle, auth.throttle.failures, auth.throttle.window, auth.settings.form.keys, auth.settings.form.sessionTTL, auth.settings.form.sessionMaxLifetime, auth.settings.form.sessionSecret, macros, peers.*.apiKey, models.*.env]
+config_keys: [apiKeys, auth, auth.use, auth.settings.basic, auth.access, auth.access.*.models, auth.throttle, auth.throttle.failures, auth.throttle.window, auth.throttle.delay, auth.settings.form.keys, auth.settings.form.sessionTTL, auth.settings.form.sessionMaxLifetime, auth.settings.form.sessionSecret, macros, peers.*.apiKey, models.*.env]
 updated: 2026-11-27
 ---
 
@@ -290,29 +290,40 @@ them.
 
 ## Slowing down guessing
 
-`auth.throttle` refuses, for a while, an address that keeps sending wrong
-keys, at the API or the login page:
+`auth.throttle` slows down an address that keeps sending wrong keys, at the
+API or the login page:
 
 ```yaml
 auth:
   throttle:
     failures: 10   # wrong keys allowed within the window; 0 (default) = off
-    window: 60     # seconds counted over, and the time refused; default 60
+    window: 60     # seconds counted over, and the time slowed; default 60
+    delay: 1       # seconds between a slowed address's key checks; default 1
 ```
 
 After 10 wrong keys within a minute, that address's requests carrying a key
-get `429 Too Many Requests` with `Retry-After` until the minute is up, a right
-key included: answering guesses at all would not slow them down. Requests
-without a key, and browsers already logged in, are not affected. It works with
-`apiKeys` as well as the `auth` block, and logs
-`auth: throttled address addr=...` once each time it starts.
+wait their turn until the minute is up, one key check per second, a right key
+included: answering every guess at once would not slow guessing down. Nothing
+is refused, only held, unless more than 32 of the address's requests are
+waiting, which gets a `429 Too Many Requests` with `Retry-After`. Guesses sent
+all at once get no more checks than the tries left, and a login is held only
+once its form has arrived. It works with `apiKeys` as well as the `auth` block,
+and logs `auth: throttled address addr=...` once each time it starts.
 
 Things to know:
 
-- **It counts by the connection's address.** Behind a reverse proxy every
-  client has the proxy's address, so one client guessing locks out all of
-  them for the window. There, rate-limit in the proxy instead.
-- **It is not a firewall.** Many addresses can each guess up to the limit,
+- **Only requests carrying a key wait.** A browser logged in through `form`
+  sends its session cookie instead, so it is never held. Under `basic` every
+  browser request carries the key, so a browser on a slowed address waits
+  its turn too, and a page with many files loads slowly.
+- **Other web pages can slow you down.** By default any site may send keys
+  through a visitor's browser (see [CORS](cors.md)), so a page can send wrong
+  ones and slow the visitor's address. Set `security.cors.allowedOrigins` to
+  the sites that need the API to stop that.
+- **It counts by the connection's address, and IPv6 by `/64`.** Behind a
+  reverse proxy every client has the proxy's address, so one client guessing
+  slows all of them. There, rate-limit in the proxy instead.
+- **It is not a firewall.** Many addresses can each guess at their own pace,
   and a restart or config reload forgets the counts. A long random key is
   what actually makes guessing hopeless.
 

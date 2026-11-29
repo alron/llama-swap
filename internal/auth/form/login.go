@@ -14,9 +14,9 @@ var loginPageHTML string
 
 var loginPage = template.Must(template.New("login").Parse(loginPageHTML))
 
-// maxLoginFormBytes caps the login form body; it only ever carries a key and
-// a return path.
-const maxLoginFormBytes = 64 << 10
+// MaxLoginFormBytes caps the login form body; it only ever carries a key and
+// a return path. The throttle reads this much before holding a login.
+const MaxLoginFormBytes = 64 << 10
 
 // loginPageData is what login.html renders.
 type loginPageData struct {
@@ -60,7 +60,7 @@ func (sa *sessionAuth) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "llama-swap: cross-origin login rejected", http.StatusForbidden)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxLoginFormBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, MaxLoginFormBytes)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "llama-swap: invalid login form", http.StatusBadRequest)
 		return

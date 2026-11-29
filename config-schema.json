@@ -844,13 +844,13 @@
                 },
                 "throttle": {
                     "type": "object",
-                    "description": "Slows down guessing keys. Once an address sends failures wrong keys, at the API or the login page, within window seconds, its requests carrying a key are refused with a 429 until the window ends, a right key included. Requests without a key and logged-in browsers are not affected. Counts by connection address, so behind a reverse proxy every client shares one count. Off unless failures is set; may sit beside apiKeys.",
+                    "description": "Slows down guessing keys. Once an address sends failures wrong keys, at the API or the login page, within window seconds, its requests carrying a key wait their turn until the window ends, one key check every delay seconds, a right key included; past 32 waiting they get a 429. Requests without a key, such as a browser logged in through form, are not held. Counts by connection address, IPv6 by /64, so behind a reverse proxy every client shares one count. Off unless failures is set; may sit beside apiKeys.",
                     "properties": {
                         "failures": {
                             "type": "integer",
                             "minimum": 0,
                             "default": 0,
-                            "description": "Wrong keys an address may send within window before it is throttled. 0, the default, turns the throttle off."
+                            "description": "Wrong keys an address may send within window before its key checks are held, one every delay. 0, the default, turns the throttle off."
                         },
                         "window": {
                             "type": "integer",
@@ -858,6 +858,13 @@
                             "maximum": 86400,
                             "default": 60,
                             "description": "Seconds failures are counted over and a throttled address stays throttled."
+                        },
+                        "delay": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 60,
+                            "default": 1,
+                            "description": "Seconds a throttled address waits between key checks."
                         }
                     },
                     "additionalProperties": false

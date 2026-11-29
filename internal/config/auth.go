@@ -44,16 +44,19 @@ type AuthConfig struct {
 	Throttle ThrottleConfig `yaml:"throttle"`
 }
 
-// ThrottleConfig refuses, for a while, requests carrying a key from an
-// address that has sent too many wrong ones, at the API or the login page.
+// ThrottleConfig slows down an address that has sent too many wrong keys, at
+// the API or the login page: its key checks wait their turn, one every Delay.
 type ThrottleConfig struct {
 	// Failures is how many wrong keys an address may send within Window
-	// before its key-carrying requests are refused until Window ends. 0, the
-	// default, turns the throttle off.
+	// before its key checks are held one every Delay until Window ends. 0,
+	// the default, turns the throttle off.
 	Failures int `yaml:"failures"`
 	// Window is how long, in seconds, failures are counted for and an
 	// address stays throttled. Default DefaultThrottleWindow.
 	Window int `yaml:"window"`
+	// Delay is how long, in seconds, a throttled address waits between key
+	// checks. Default DefaultThrottleDelay.
+	Delay int `yaml:"delay"`
 }
 
 // DefaultThrottleWindow is the throttle window used when it is not set: one
@@ -63,6 +66,13 @@ const DefaultThrottleWindow = 60
 // MaxThrottleWindow bounds auth.throttle.window: one day, in seconds.
 const MaxThrottleWindow = 24 * 60 * 60
 
+// DefaultThrottleDelay is the time between a throttled address's key checks
+// when it is not set, in seconds.
+const DefaultThrottleDelay = 1
+
+// MaxThrottleDelay bounds auth.throttle.delay: one minute, in seconds.
+const MaxThrottleDelay = 60
+
 // EffectiveWindow returns the window in seconds as it applies.
 func (t ThrottleConfig) EffectiveWindow() int {
 	if t.Window == 0 {
@@ -71,12 +81,23 @@ func (t ThrottleConfig) EffectiveWindow() int {
 	return t.Window
 }
 
+// EffectiveDelay returns the delay in seconds as it applies.
+func (t ThrottleConfig) EffectiveDelay() int {
+	if t.Delay == 0 {
+		return DefaultThrottleDelay
+	}
+	return t.Delay
+}
+
 func (t ThrottleConfig) validate() error {
 	if t.Failures < 0 {
 		return fmt.Errorf("auth.throttle.failures must be >= 0; 0 turns the throttle off")
 	}
 	if t.Window < 0 || t.Window > MaxThrottleWindow {
 		return fmt.Errorf("auth.throttle.window must be between 1 and %d seconds (one day); leave it out for %d", MaxThrottleWindow, DefaultThrottleWindow)
+	}
+	if t.Delay < 0 || t.Delay > MaxThrottleDelay {
+		return fmt.Errorf("auth.throttle.delay must be between 1 and %d seconds; leave it out for %d", MaxThrottleDelay, DefaultThrottleDelay)
 	}
 	return nil
 }

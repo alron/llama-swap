@@ -21,18 +21,19 @@ import (
 // apiKeys uses the basic handler with those keys, and one with neither lets
 // every request through.
 func CreateAuthMiddleware(cfg config.Config) chain.Middleware {
-	return authMiddleware(newAuthChain(cfg, nil))
+	return authMiddleware(newAuthChain(cfg, nil), nil)
 }
 
-// authMiddleware is c's middleware, which also strips llama-swap's session
-// cookies in every mode. A cookie left over from form mode is a credential
-// that upstreams and peers never need.
-func authMiddleware(c *auth.Chain) chain.Middleware {
+// authMiddleware is c's middleware behind throttle's gate, which also strips
+// llama-swap's session cookies in every mode. A cookie left over from form
+// mode is a credential that upstreams and peers never need.
+func authMiddleware(c *auth.Chain, throttle *authThrottle) chain.Middleware {
 	return func(next http.Handler) http.Handler {
-		return c.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		return throttle.gate(c.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			checkDone(r)
 			form.StripSessionCookies(r.Header)
 			next.ServeHTTP(w, r)
-		}))
+		})))
 	}
 }
 

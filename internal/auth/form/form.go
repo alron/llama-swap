@@ -40,7 +40,7 @@ var (
 // Allow allows a request carrying one of the keys, or a session cookie on a
 // request from this llama-swap's own pages, as the name of the key used.
 func (h *Handler) Allow(r *http.Request) (bool, string, error) {
-	if key, ok := auth.MatchKey(h.sessions.keys, presentedKey(r)); ok {
+	if key, ok := auth.MatchKey(h.sessions.keys, PresentedKey(r)); ok {
 		if basic.IsCrossSiteBasicAuth(r) {
 			h.sessions.report.Report(r, auth.Event{Kind: auth.CrossSite, Who: key.Name})
 			return false, "", crossSite
@@ -62,12 +62,12 @@ func (h *Handler) Allow(r *http.Request) (bool, string, error) {
 	return false, "", nil
 }
 
-// presentedKey returns the key r carries. A browser re-sends Basic
-// credentials it cached from the native dialog, perhaps from before form was
-// enabled, which would keep it logged in after logging out. A browser logs in
-// through the form instead; Bearer and x-api-key are always sent on purpose,
-// so they still count.
-func presentedKey(r *http.Request) string {
+// PresentedKey returns the key r carries, as this handler reads it. A
+// browser re-sends Basic credentials it cached from the native dialog,
+// perhaps from before form was enabled, which would keep it logged in after
+// logging out. A browser logs in through the form instead; Bearer and
+// x-api-key are always sent on purpose, so they still count.
+func PresentedKey(r *http.Request) string {
 	if isBrowserRequest(r) {
 		return deliberateAPIKey(r)
 	}
@@ -91,7 +91,7 @@ func (h *Handler) Deny(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	// A browser's Basic login is ignored here, not rejected, so a stale one
 	// cached from before form was enabled is not reported as a bad key.
-	if err == nil && presentedKey(r) != "" {
+	if err == nil && PresentedKey(r) != "" {
 		h.sessions.report.Report(r, auth.Event{Kind: auth.KeyRejected})
 	}
 	switch {
@@ -140,7 +140,7 @@ func (h *Handler) Admit(next http.Handler) http.Handler {
 			r = r.WithContext(swaputil.WithFormLoginBrowser(r.Context()))
 			refuseFraming(w)
 		}
-		if _, byKey := auth.MatchKey(h.sessions.keys, presentedKey(r)); !byKey {
+		if _, byKey := auth.MatchKey(h.sessions.keys, PresentedKey(r)); !byKey {
 			// A session that expired since Allow has a zero expiry, which
 			// ends the request at once.
 			state, sess := h.sessions.check(r)

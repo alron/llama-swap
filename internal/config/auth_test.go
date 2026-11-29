@@ -226,6 +226,7 @@ func TestConfig_AuthThrottle(t *testing.T) {
 		th := cfg.EffectiveAuth().Throttle
 		assert.Equal(t, 5, th.Failures)
 		assert.Equal(t, DefaultThrottleWindow, th.EffectiveWindow())
+		assert.Equal(t, DefaultThrottleDelay, th.EffectiveDelay())
 	}
 
 	cfg, err = LoadConfigFromReader(strings.NewReader("apiKeys: [k1]\n"))
@@ -235,6 +236,8 @@ func TestConfig_AuthThrottle(t *testing.T) {
 	for name, c := range map[string]struct{ yaml, want string }{
 		"negative failures": {"apiKeys: [k1]\nauth:\n  throttle:\n    failures: -1\n", "failures must be >= 0"},
 		"window too long":   {"apiKeys: [k1]\nauth:\n  throttle:\n    failures: 5\n    window: 86401\n", "window must be between 1 and 86400"},
+		"delay too long":    {"apiKeys: [k1]\nauth:\n  throttle:\n    failures: 5\n    delay: 61\n", "delay must be between 1 and 60"},
+		"negative delay":    {"apiKeys: [k1]\nauth:\n  throttle:\n    failures: 5\n    delay: -1\n", "delay must be between 1 and 60"},
 		"misspelled":        {"apiKeys: [k1]\nauth:\n  throttle:\n    failure: 5\n", `unknown setting "failure"`},
 	} {
 		t.Run(name, func(t *testing.T) {
