@@ -409,6 +409,7 @@ func (s *Server) routes() {
 	throttle := newAuthThrottle(s.cfg.EffectiveAuth())
 	reportAuth := throttle.counting(authLogger(s.logs.ProxyLogs))
 	authChain := newAuthChain(s.cfg, reportAuth)
+	throttle.judgeKeysLike(authChain)
 	authMW := authMiddleware(authChain, throttle)
 	modelMWs := []chain.Middleware{authMW, createContentTypeMiddleware(s.cfg.MaxRequestBodyBytes()), createAccessModelMiddleware(s.cfg, reportAuth)}
 	// globalConcurrencyLimit guards the top of the inference chain; a limit of

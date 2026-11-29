@@ -62,7 +62,8 @@ type authThrottle struct {
 	window time.Duration
 	delay  time.Duration
 	now    func() time.Time
-	// keyOf returns the key a request presents to the auth handler in use.
+	// keyOf returns the key the auth chain judges a request by; see
+	// judgeKeysLike.
 	keyOf func(*http.Request) string
 
 	mu   sync.Mutex
@@ -103,17 +104,22 @@ func newAuthThrottle(a config.AuthConfig) *authThrottle {
 	if cfg.Failures == 0 {
 		return nil
 	}
-	keyOf := swaputil.ExtractAPIKey
-	if a.Uses(config.AuthForm) {
-		keyOf = form.PresentedKey
-	}
 	return &authThrottle{
 		limit:  cfg.Failures,
 		window: time.Duration(cfg.EffectiveWindow()) * time.Second,
 		delay:  time.Duration(cfg.EffectiveDelay()) * time.Second,
 		now:    time.Now,
-		keyOf:  keyOf,
+		keyOf:  swaputil.ExtractAPIKey,
 		seen:   make(map[string]*throttleEntry),
+	}
+}
+
+// judgeKeysLike has t hold the requests c judges by a key, and no others:
+// not a browser's ignored Basic login under form, nor a key beside a
+// session that decides the request, since neither is ever checked.
+func (t *authThrottle) judgeKeysLike(c *auth.Chain) {
+	if t != nil {
+		t.keyOf = c.PresentedKey
 	}
 }
 

@@ -149,3 +149,24 @@ func TestAuth_MatchKey(t *testing.T) {
 		}
 	}
 }
+
+// keyReader judges requests by the key in header.
+type keyReader struct {
+	fakeHandler
+	header string
+}
+
+func (k keyReader) PresentedKey(r *http.Request) string { return r.Header.Get(k.header) }
+
+// TestAuth_PresentedKey pins that the chain names the key its first
+// KeyReader judging one reads, and none when no handler reads keys.
+func TestAuth_PresentedKey(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("B", "key-b")
+	if got := NewChain(fakeHandler{}, Deny{}).PresentedKey(r); got != "" {
+		t.Errorf("a chain with no KeyReader names key %q, want none", got)
+	}
+	if got := NewChain(keyReader{header: "A"}, keyReader{header: "B"}).PresentedKey(r); got != "key-b" {
+		t.Errorf("PresentedKey = %q, want key-b from the first handler that judges one", got)
+	}
+}

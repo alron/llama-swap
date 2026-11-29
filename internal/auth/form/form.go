@@ -37,22 +37,40 @@ var (
 	crossSite = &auth.Denial{Status: http.StatusForbidden, Message: "forbidden: cross-site request with browser credentials"}
 )
 
-// Allow allows a request carrying one of the keys, or a session cookie on a
-// request from this llama-swap's own pages, as the name of the key used.
+// Allow allows a session cookie on a request from this llama-swap's own
+// pages, or a request carrying one of the keys, as the name of the key used.
+//
+// A valid session decides its request, and a key beside it is not judged
+// at all: it is not llama-swap's to judge but, say, a key a web UI under
+// /upstream/ sends its own server, and it passes through to the upstream.
+// Judging it would turn that UI's requests away. Falling back to the session
+// only when the key is wrong would be worse: anyone logged in could try
+// keys, telling a right one by what it may see, with no wrong one refused,
+// counted or logged. With the session deciding, right and wrong keys alike
+// are let in as the session, so there is nothing to tell apart, and its
+// access is the session's, whatever key it carries.
+//
+// Where a session does not count, a key is judged on its own: a request
+// with no cookie, one from another site, and /unload.
 func (h *Handler) Allow(r *http.Request) (bool, string, error) {
-	if key, ok := auth.MatchKey(h.sessions.keys, PresentedKey(r)); ok {
+	state, sess := sessionNone, session{}
+	if !headerKeyOnly(r) {
+		if state, sess = h.sessions.check(r); state == sessionValid {
+			return true, sess.name, nil
+		}
+	}
+	presented := presentedKey(r)
+	if key, ok := auth.MatchKey(h.sessions.keys, presented); ok {
 		if basic.IsCrossSiteBasicAuth(r) {
 			h.sessions.report.Report(r, auth.Event{Kind: auth.CrossSite, Who: key.Name})
 			return false, "", crossSite
 		}
 		return true, key.Name, nil
 	}
-	if headerKeyOnly(r) {
+	if presented != "" {
 		return false, "", nil
 	}
-	switch state, sess := h.sessions.check(r); state {
-	case sessionValid:
-		return true, sess.name, nil
+	switch state {
 	case sessionRefused:
 		// 403, not 401: the browser is logged in, and a 401 would send the UI
 		// back to the login page in a loop.
@@ -62,12 +80,23 @@ func (h *Handler) Allow(r *http.Request) (bool, string, error) {
 	return false, "", nil
 }
 
-// PresentedKey returns the key r carries, as this handler reads it. A
+// PresentedKey returns the key Allow judges r by: none when a valid session
+// decides r, and otherwise the key r carries, as presentedKey reads it.
+func (h *Handler) PresentedKey(r *http.Request) string {
+	if !headerKeyOnly(r) {
+		if state, _ := h.sessions.check(r); state == sessionValid {
+			return ""
+		}
+	}
+	return presentedKey(r)
+}
+
+// presentedKey returns the key r carries, as this handler reads it. A
 // browser re-sends Basic credentials it cached from the native dialog,
 // perhaps from before form was enabled, which would keep it logged in after
 // logging out. A browser logs in through the form instead; Bearer and
 // x-api-key are always sent on purpose, so they still count.
-func PresentedKey(r *http.Request) string {
+func presentedKey(r *http.Request) string {
 	if isBrowserRequest(r) {
 		return deliberateAPIKey(r)
 	}
@@ -91,7 +120,7 @@ func (h *Handler) Deny(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	// A browser's Basic login is ignored here, not rejected, so a stale one
 	// cached from before form was enabled is not reported as a bad key.
-	if err == nil && PresentedKey(r) != "" {
+	if err == nil && presentedKey(r) != "" {
 		h.sessions.report.Report(r, auth.Event{Kind: auth.KeyRejected})
 	}
 	switch {
@@ -140,10 +169,16 @@ func (h *Handler) Admit(next http.Handler) http.Handler {
 			r = r.WithContext(swaputil.WithFormLoginBrowser(r.Context()))
 			refuseFraming(w)
 		}
-		if _, byKey := auth.MatchKey(h.sessions.keys, PresentedKey(r)); !byKey {
-			// A session that expired since Allow has a zero expiry, which
-			// ends the request at once.
-			state, sess := h.sessions.check(r)
+		// Allow let r in by its session if the session is valid, whatever
+		// key it carries; or, if no key matched, by a session that has
+		// expired since, whose zero expiry ends the request at once.
+		state, sess := h.sessions.check(r)
+		bySession := state == sessionValid && !headerKeyOnly(r)
+		if !bySession {
+			_, byKey := auth.MatchKey(h.sessions.keys, presentedKey(r))
+			bySession = !byKey
+		}
+		if bySession {
 			if state == sessionValid && isActivity(r) && sameOriginRequest(r) {
 				if renewed, ok := h.sessions.renew(sess); ok {
 					sess = renewed

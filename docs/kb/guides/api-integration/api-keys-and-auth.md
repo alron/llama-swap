@@ -126,6 +126,12 @@ Things to know:
   the config fails to load, since a browser's cached Basic login would keep it
   logged in after logging out. `form` needs at least one key, and its keys go
   in `settings.form.keys`: `apiKeys` cannot be combined with `auth`.
+- **A login decides for its browser.** While a browser's session counts, a
+  key it sends in `Authorization` or `x-api-key` is not checked and passes
+  through to the upstream, so a web UI under `/upstream/` may send its own
+  server's key. Access is the login's: a key sent beside a limited login
+  does not widen it. Where the session does not count, with no cookie, from
+  another site or on `/unload`, a key is judged on its own.
 - **Failed attempts are not throttled by default.** Neither the login page
   nor the API, which accepts the same keys, slows down guessing unless
   `auth.throttle` is set (see below). Use a long random key either way.

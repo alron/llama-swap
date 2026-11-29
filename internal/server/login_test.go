@@ -441,3 +441,94 @@ func TestServer_DeferredRealtimeWithSession(t *testing.T) {
 		t.Errorf("first frame = %s, want the upstream's", payload)
 	}
 }
+
+// TestServer_FormSessionDecides pins that under form a valid session decides
+// its request and a key beside it is not judged: right and wrong keys alike
+// are let in as the session, unlogged and uncounted, and pass through to the
+// upstream, for a web UI there that sends its own server's key. The
+// throttle agrees and does not hold them. Where the session does not count,
+// with no cookie, from another site or on /unload, the key is judged alone.
+func TestServer_FormSessionDecides(t *testing.T) {
+	cfg, err := config.LoadConfigFromReader(strings.NewReader(`
+models:
+  m1: {cmd: "echo ${PORT}"}
+  m2: {cmd: "echo ${PORT}"}
+auth:
+  use: [form]
+  settings:
+    form:
+      keys: {admin: admin-key, alice: alice-key}
+  access:
+    alice: {models: [m1]}
+  throttle:
+    failures: 3
+`))
+	if err != nil {
+		t.Fatalf("LoadConfigFromReader: %v", err)
+	}
+	local := newStubRouter([]string{"m1", "m2"}, "ok")
+	upstreamSaw := ""
+	local.serveHTTP = func(w http.ResponseWriter, r *http.Request) {
+		upstreamSaw = r.Header.Get("Authorization")
+		w.Write([]byte("ok"))
+	}
+	s := newTestServerWithConfig(cfg, local, newStubRouter(nil, ""))
+	alice := loginCookie(t, s, "alice-key")
+	admin := loginCookie(t, s, "admin-key")
+	call := func(method, target string, session *http.Cookie, key string) (int, string, time.Duration) {
+		r := browserRequest(method, target, "same-origin", "cors", "empty")
+		if session != nil {
+			r.AddCookie(session)
+		}
+		if key != "" {
+			r.Header.Set("Authorization", "Bearer "+key)
+		}
+		w := httptest.NewRecorder()
+		start := time.Now()
+		s.ServeHTTP(w, r)
+		return w.Code, w.Body.String(), time.Since(start)
+	}
+
+	_, alone, _ := call(http.MethodGet, "/v1/models", alice, "")
+	for _, key := range []string{"wrong", "admin-key"} {
+		code, body, _ := call(http.MethodGet, "/v1/models", alice, key)
+		if code != http.StatusOK || body != alone {
+			t.Errorf("alice's session with key %q: status = %d, body = %q; want what her session alone gets, %q", key, code, body, alone)
+		}
+	}
+	if code, _, _ := call(http.MethodPost, "/upstream/m1/v1/chat/completions", admin, "upstream-key"); code != http.StatusOK || upstreamSaw != "Bearer upstream-key" {
+		t.Errorf("a key beside a session under /upstream/: status = %d, upstream saw %q; want it passed through", code, upstreamSaw)
+	}
+	if n := strings.Count(proxyLog(s), "auth: rejected key"); n != 0 {
+		t.Errorf("keys beside a session were logged as rejected:\n%s", proxyLog(s))
+	}
+
+	// Where the session does not count, the key is judged alone.
+	cross := browserRequest(http.MethodGet, "/v1/models", "cross-site", "cors", "empty")
+	cross.AddCookie(alice)
+	cross.Header.Set("Authorization", "Bearer wrong")
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, cross)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("a wrong key beside a session, from another site: status = %d, want 401", w.Code)
+	}
+	if code, _, _ := call(http.MethodGet, "/unload", admin, "wrong"); code != http.StatusUnauthorized {
+		t.Errorf("/unload with a session and a wrong key: status = %d, want 401", code)
+	}
+	if code, _, _ := call(http.MethodGet, "/unload", admin, "admin-key"); code != http.StatusOK {
+		t.Errorf("/unload with a session and the right key: status = %d, want 200", code)
+	}
+	if code, _, _ := call(http.MethodGet, "/v1/models", nil, "wrong"); code != http.StatusUnauthorized {
+		t.Errorf("a wrong key with no session: status = %d, want 401", code)
+	}
+	log := proxyLog(s)
+	if n := strings.Count(log, "auth: rejected key"); n != 3 || !strings.Contains(log, "auth: throttled address") {
+		t.Errorf("want the 3 keys judged alone rejected, throttling the address:\n%s", log)
+	}
+
+	// The throttled address's session requests are not held: no key of
+	// theirs is checked.
+	if code, _, took := call(http.MethodGet, "/v1/models", alice, "wrong"); code != http.StatusOK || took > 500*time.Millisecond {
+		t.Errorf("a session request with a key from a throttled address: status = %d after %v, want 200 at once", code, took)
+	}
+}

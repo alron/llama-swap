@@ -27,6 +27,12 @@ func New(keys config.Keys, report auth.Reporter) *Handler {
 
 var crossSite = &auth.Denial{Status: http.StatusForbidden, Message: "forbidden: cross-site request with browser credentials"}
 
+// PresentedKey returns the key Allow judges r by: Basic's password, a Bearer
+// token or x-api-key.
+func (h *Handler) PresentedKey(r *http.Request) string {
+	return swaputil.ExtractAPIKey(r)
+}
+
 // Allow allows a request carrying one of the keys, as that key's name,
 // unless the key came in a browser's Basic login on a request another site
 // started.

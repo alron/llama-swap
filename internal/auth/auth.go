@@ -14,6 +14,8 @@
 //   - Admitter wraps the requests its handler allowed, to set response
 //     headers or cookies or bound the request's context.
 //   - RouteProvider registers routes the handler needs, such as a login page.
+//   - KeyReader names the key Allow judges a request by, so auth.throttle can
+//     hold the requests that present one before they are checked.
 //
 // Allow also names the identity it let in, such as a named key, and the
 // config's auth.access limits identities by those names. Authentication (who
@@ -62,6 +64,13 @@ type Denier interface {
 // Admitter wraps next for the requests its own handler allowed.
 type Admitter interface {
 	Admit(next http.Handler) http.Handler
+}
+
+// KeyReader names the key its handler's Allow judges a request by. It
+// returns "" when Allow judges no key for r, such as for a request that
+// carries none, or one that a session decides whatever key it carries.
+type KeyReader interface {
+	PresentedKey(r *http.Request) string
 }
 
 // RouteProvider registers routes its handler needs. They are served without
@@ -127,6 +136,19 @@ func (c *Chain) Middleware(next http.Handler) http.Handler {
 		}
 		c.deny(w, r, nil)
 	})
+}
+
+// PresentedKey returns the key the chain's handlers judge r by, the first a
+// KeyReader names, or "" when none judges one.
+func (c *Chain) PresentedKey(r *http.Request) string {
+	for _, h := range c.handlers {
+		if kr, ok := h.(KeyReader); ok {
+			if key := kr.PresentedKey(r); key != "" {
+				return key
+			}
+		}
+	}
+	return ""
 }
 
 // Routes registers the routes of every handler that has some.
