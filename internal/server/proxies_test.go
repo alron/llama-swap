@@ -12,21 +12,25 @@ import (
 )
 
 // TestProxyTrust_Resolve pins how the client is found, and what is left of
-// the forwarded headers: walked from the right past every trusted hop, the
-// rest dropped; and from a connection that is not trusted, nothing kept.
+// the forwarded headers: read only from the header named, X-Forwarded-For
+// walked from the right past every trusted hop with the rest dropped, any
+// other header taken as one address; and from a connection that is not
+// trusted, nothing kept.
 func TestProxyTrust_Resolve(t *testing.T) {
 	trusted := []string{"127.0.0.1", "10.0.0.0/24"}
 	for _, c := range []struct {
-		name       string
-		trusted    []string
-		remote     string
-		xff        []string
-		realIP     string
-		addr       string
-		proxy      string
-		claim      string
-		xffAfter   string
-		realIPWant string
+		name      string
+		trusted   []string
+		header    string // security.clientIPHeader
+		remote    string
+		xff       []string
+		realIP    []string
+		cfIP      string // CF-Connecting-IP
+		addr      string
+		proxy     string
+		claim     string
+		xffAfter  string
+		realAfter string
 	}{
 		{name: "one proxy", remote: "127.0.0.1:1", xff: []string{"203.0.113.5"}, addr: "203.0.113.5", proxy: "127.0.0.1", xffAfter: "203.0.113.5"},
 		{name: "a client's own claim on the left", remote: "127.0.0.1:1", xff: []string{"1.1.1.1, 203.0.113.5"}, addr: "203.0.113.5", proxy: "127.0.0.1", xffAfter: "203.0.113.5"},
@@ -35,12 +39,18 @@ func TestProxyTrust_Resolve(t *testing.T) {
 		{name: "every hop trusted", remote: "127.0.0.1:1", xff: []string{"10.0.0.8, 10.0.0.7"}, addr: "10.0.0.8", proxy: "127.0.0.1", xffAfter: "10.0.0.8, 10.0.0.7"},
 		{name: "an entry that is not an address", remote: "127.0.0.1:1", xff: []string{"203.0.113.5, unknown, 10.0.0.7"}, addr: "10.0.0.7", proxy: "127.0.0.1", xffAfter: "10.0.0.7"},
 		{name: "ports and IPv6", remote: "127.0.0.1:1", xff: []string{"[2001:db8::5]:443, 10.0.0.7:8080"}, addr: "2001:db8::5", proxy: "127.0.0.1", xffAfter: "2001:db8::5, 10.0.0.7"},
-		{name: "X-Real-IP without X-Forwarded-For", remote: "127.0.0.1:1", realIP: "203.0.113.9", addr: "203.0.113.9", proxy: "127.0.0.1", realIPWant: "203.0.113.9"},
-		{name: "X-Real-IP that is not an address", remote: "127.0.0.1:1", realIP: "nonsense", addr: "127.0.0.1"},
-		{name: "X-Real-IP beside X-Forwarded-For", remote: "127.0.0.1:1", xff: []string{"203.0.113.5"}, realIP: "1.1.1.1", addr: "203.0.113.5", proxy: "127.0.0.1", xffAfter: "203.0.113.5", realIPWant: "203.0.113.5"},
+		{name: "nested brackets", remote: "127.0.0.1:1", xff: []string{strings.Repeat("[", 1000) + "203.0.113.5" + strings.Repeat("]", 1000)}, addr: "127.0.0.1"},
+		{name: "X-Real-IP is not read by default", remote: "127.0.0.1:1", realIP: []string{"203.0.113.9"}, addr: "127.0.0.1", realAfter: "127.0.0.1"},
+		{name: "X-Real-IP beside X-Forwarded-For", remote: "127.0.0.1:1", xff: []string{"203.0.113.5"}, realIP: []string{"1.1.1.1"}, addr: "203.0.113.5", proxy: "127.0.0.1", xffAfter: "203.0.113.5", realAfter: "203.0.113.5"},
+		{name: "X-Real-IP named", header: "x-real-ip", remote: "127.0.0.1:1", realIP: []string{"203.0.113.9"}, addr: "203.0.113.9", proxy: "127.0.0.1", realAfter: "203.0.113.9"},
+		{name: "X-Real-IP named, the client sends X-Forwarded-For", header: "X-Real-IP", remote: "127.0.0.1:1", xff: []string{"1.2.3.4"}, realIP: []string{"203.0.113.9"}, addr: "203.0.113.9", proxy: "127.0.0.1", realAfter: "203.0.113.9"},
+		{name: "X-Real-IP named, the client sends its own first", header: "X-Real-IP", remote: "127.0.0.1:1", realIP: []string{"1.2.3.4", "203.0.113.9"}, addr: "203.0.113.9", proxy: "127.0.0.1", realAfter: "203.0.113.9"},
+		{name: "X-Real-IP named, not an address", header: "X-Real-IP", remote: "127.0.0.1:1", realIP: []string{"nonsense"}, addr: "127.0.0.1", realAfter: "127.0.0.1"},
+		{name: "a header of the proxy's own", header: "CF-Connecting-IP", remote: "127.0.0.1:1", xff: []string{"1.2.3.4"}, cfIP: "203.0.113.9", addr: "203.0.113.9", proxy: "127.0.0.1"},
 		{name: "a trusted proxy that forwards nothing", remote: "127.0.0.1:1", addr: "127.0.0.1"},
 		{name: "a mapped IPv4 connection", remote: "[::ffff:127.0.0.1]:1", xff: []string{"203.0.113.5"}, addr: "203.0.113.5", proxy: "127.0.0.1", xffAfter: "203.0.113.5"},
-		{name: "a connection that is not trusted", remote: "198.51.100.4:1", xff: []string{"203.0.113.5"}, realIP: "203.0.113.6", addr: "198.51.100.4", claim: "203.0.113.5"},
+		{name: "a connection that is not trusted", remote: "198.51.100.4:1", xff: []string{"203.0.113.5"}, realIP: []string{"203.0.113.6"}, addr: "198.51.100.4", claim: "203.0.113.5"},
+		{name: "a connection that is not trusted, named header", header: "CF-Connecting-IP", remote: "198.51.100.4:1", cfIP: "203.0.113.9", addr: "198.51.100.4", claim: "203.0.113.9"},
 		{name: "trusting no proxy", trusted: []string{}, remote: "127.0.0.1:1", xff: []string{"203.0.113.5"}, addr: "127.0.0.1", claim: "203.0.113.5"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -48,17 +58,21 @@ func TestProxyTrust_Resolve(t *testing.T) {
 			if c.trusted != nil {
 				list = c.trusted
 			}
-			p := newProxyTrust(config.SecurityConfig{TrustedProxies: list})
+			p := newProxyTrust(config.SecurityConfig{TrustedProxies: list, ClientIPHeader: c.header})
 			r := httptest.NewRequest(http.MethodGet, "/", nil)
 			r.RemoteAddr = c.remote
 			for _, line := range c.xff {
 				r.Header.Add("X-Forwarded-For", line)
 			}
-			if c.realIP != "" {
-				r.Header.Set("X-Real-IP", c.realIP)
+			for _, line := range c.realIP {
+				r.Header.Add("X-Real-IP", line)
+			}
+			if c.cfIP != "" {
+				r.Header.Set("CF-Connecting-IP", c.cfIP)
 			}
 			r.Header.Set("X-Forwarded-Host", "llama.example")
 			r.Header.Set("X-Forwarded-Proto", "https")
+			r.Header.Set("Forwarded", "for=1.2.3.4")
 			var got requestClient
 			var seen http.Header
 			p.middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -72,14 +86,39 @@ func TestProxyTrust_Resolve(t *testing.T) {
 			if xff := strings.Join(seen.Values("X-Forwarded-For"), ", "); xff != c.xffAfter {
 				t.Errorf("X-Forwarded-For passed on = %q, want %q", xff, c.xffAfter)
 			}
-			if realIP := seen.Get("X-Real-IP"); realIP != c.realIPWant {
-				t.Errorf("X-Real-IP passed on = %q, want %q", realIP, c.realIPWant)
+			if real := strings.Join(seen.Values("X-Real-IP"), ", "); real != c.realAfter {
+				t.Errorf("X-Real-IP passed on = %q, want %q", real, c.realAfter)
+			}
+			if cf := seen.Get("CF-Connecting-IP"); c.cfIP != "" && cf != "" && cf != c.addr {
+				t.Errorf("CF-Connecting-IP passed on = %q, want the client decided or none", cf)
+			}
+			if f := seen.Get("Forwarded"); f != "" {
+				t.Errorf("Forwarded passed on = %q; it is never parsed, so never believed", f)
 			}
 			fromProxy := c.claim == "" && c.trusted == nil
 			if host := seen.Get("X-Forwarded-Host"); (host != "") != fromProxy {
 				t.Errorf("X-Forwarded-Host passed on = %q; want it kept only from a trusted proxy", host)
 			}
 		})
+	}
+}
+
+// TestProxyTrust_LongEntries pins that an entry longer than any address is
+// refused without parsing, however it nests brackets.
+func TestProxyTrust_LongEntries(t *testing.T) {
+	entry := strings.Repeat("[", 100_000) + "203.0.113.5" + strings.Repeat("]", 100_000)
+	start := time.Now()
+	if _, ok := parseForwardedAddr(entry); ok {
+		t.Error("an entry of 100,000 nested brackets parsed as an address")
+	}
+	if took := time.Since(start); took > 50*time.Millisecond {
+		t.Errorf("refusing it took %v", took)
+	}
+	if _, ok := parseForwardedAddr("fe80::1%" + strings.Repeat("x", 200)); ok {
+		t.Error("an address with a 200-byte zone parsed; no address needs that much")
+	}
+	if a, ok := parseForwardedAddr("[2001:db8::5]"); !ok || a.String() != "2001:db8::5" {
+		t.Errorf("a bracketed address = %v, %v", a, ok)
 	}
 }
 
@@ -250,5 +289,23 @@ func TestServer_TrustedProxiesUnset(t *testing.T) {
 	}
 	if log := proxyLog(s); !strings.Contains(log, `addr=192.0.2.1 forwarded="1.1.1.1"`) {
 		t.Errorf("auth log no longer names the connection with the claim apart:\n%s", log)
+	}
+}
+
+// TestServer_TrustedProxiesNamedHeader pins that with the client's address
+// read from X-Real-IP, a client cannot dodge the throttle by sending
+// X-Forwarded-For or an X-Real-IP of its own ahead of the proxy's.
+func TestServer_TrustedProxiesNamedHeader(t *testing.T) {
+	s, _ := proxiedServer(t, "[192.0.2.1]\n  clientIPHeader: X-Real-IP")
+	for i, claim := range []string{"1.1.1.1", "2.2.2.2", "3.3.3.3"} {
+		r := fromProxy(httptest.NewRequest(http.MethodGet, "/v1/models", nil), claim, "wrong")
+		if i == 2 {
+			r.Header.Add("X-Real-IP", claim)
+		}
+		r.Header.Add("X-Real-IP", "203.0.113.5")
+		s.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	if !strings.Contains(proxyLog(s), "auth: throttled address addr=203.0.113.5 proxy=192.0.2.1") {
+		t.Errorf("the client the proxy named was not throttled under its address:\n%s", proxyLog(s))
 	}
 }

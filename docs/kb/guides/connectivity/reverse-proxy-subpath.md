@@ -3,7 +3,7 @@ title: Running llama-swap behind a reverse proxy
 summary: Serve llama-swap under a subpath by having the proxy strip the prefix, and list the proxy in security.trustedProxies so logs and the throttle see each client.
 category: guides
 tags: [reverse-proxy, base-path, subpath, nginx, caddy, prefix, ui, x-forwarded-for, real-ip, client-ip, trusted-proxies]
-config_keys: [security.trustedProxies]
+config_keys: [security.trustedProxies, security.clientIPHeader]
 updated: 2026-11-29
 ---
 
@@ -66,17 +66,31 @@ security:
 ```nginx
 proxy_set_header Host              $http_host;
 proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Host  $http_host;
 proxy_set_header X-Forwarded-Proto $scheme;
 ```
 
 For a request from a listed address, llama-swap walks `X-Forwarded-For` from
 the right, past every listed address, and the first one that is not listed is
 the client. So a chain such as a CDN, then nginx, then llama-swap works when
-every proxy in it is listed. Without `X-Forwarded-For` it uses `X-Real-IP`.
-The request log, activity, the auth log (`addr=` the client, `proxy=` the
-proxy) and `auth.throttle` all use that address, so each client is throttled
-on its own. `X-Forwarded-Host` and `X-Forwarded-Proto`, which form login reads,
-count only from a listed proxy too.
+every proxy in it is listed. The request log, activity, the auth log (`addr=`
+the client, `proxy=` the proxy) and `auth.throttle` all use that address, so
+each client is throttled on its own. `X-Forwarded-Host` and
+`X-Forwarded-Proto`, which form login reads, count only from a listed proxy
+too.
+
+If your proxy puts the client's address in another header, name it, as with
+nginx's `real_ip_header`:
+
+```yaml
+security:
+  trustedProxies: [127.0.0.1]
+  clientIPHeader: X-Real-IP        # nginx: proxy_set_header X-Real-IP $remote_addr;
+```
+
+Only the named header is read. Any header but `X-Forwarded-For` holds one
+address, the last if a request carries it twice, so a chain of proxies needs
+`X-Forwarded-For`.
 
 Things to know:
 
@@ -85,6 +99,11 @@ Things to know:
   forwarded headers are removed before anything reads them or they reach an
   upstream. To make llama-swap reachable only through the proxy, bind it to
   an address only the proxy can reach, or firewall it.
+- **A listed proxy must set or remove each header llama-swap reads**: the
+  client-address header, `X-Forwarded-Host` and `X-Forwarded-Proto`. One it
+  passes through is believed as the client sent it, so a proxy that sets
+  `X-Real-IP` but passes `X-Forwarded-For` on needs `clientIPHeader:
+  X-Real-IP`. `Forwarded` is not read, and is always removed.
 - **List the proxies, not the whole LAN.** A client whose own address is in a
   listed range is walked past like a proxy, so it could claim any address.
 - **`[]` trusts no proxy**, and every forwarded header is dropped.

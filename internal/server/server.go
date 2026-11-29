@@ -561,6 +561,9 @@ func (s *Server) routes() {
 	proxies := newProxyTrust(s.cfg.Security)
 	if proxies != nil {
 		s.logs.ProxyLogs.Infof("security.trustedProxies: forwarded headers are believed from %s", proxies)
+		if proxies.trustsEveryone() {
+			s.logs.ProxyLogs.Warnf("security.trustedProxies covers every address, so any client can claim any address; list only the proxies")
+		}
 	}
 	s.handler = chain.New(proxies.middleware, CreateRequestLogMiddleware(s.logs.HttpLogs), CreateCORSMiddleware(s.cfg), throttle.login).Then(mux)
 }

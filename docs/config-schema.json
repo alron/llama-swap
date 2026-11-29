@@ -1163,7 +1163,13 @@
                         "type": "string",
                         "minLength": 1
                     },
-                    "description": "Reverse proxies, by address or CIDR range, whose X-Forwarded-For, X-Real-IP, X-Forwarded-Host and X-Forwarded-Proto llama-swap believes. From a listed address the client is found by walking X-Forwarded-For from the right past every listed hop, so a chain of proxies works when each is listed; the request log, activity, auth log and auth.throttle then use it. From any other address those headers are dropped, never refused. [] trusts no proxy. Omit it to read them as before: the request log takes the first X-Forwarded-For entry from anyone. List the proxies, not the whole LAN: a client inside a listed range could claim any address."
+                    "description": "Reverse proxies, by address or CIDR range, whose forwarded headers llama-swap believes: the client's address from the header clientIPHeader names, and X-Forwarded-Host and X-Forwarded-Proto. From a listed address, X-Forwarded-For is walked from the right past every listed hop, so a chain of proxies works when each is listed; the request log, activity, auth log and auth.throttle then use the client found. From any other address those headers are dropped, never refused. A listed proxy must set or remove each of them: one it passes through is believed as the client sent it. [] trusts no proxy. Omit it to read them as before: the request log takes the first X-Forwarded-For entry from anyone. List the proxies, not the whole LAN: a client inside a listed range could claim any address."
+                },
+                "clientIPHeader": {
+                    "type": "string",
+                    "minLength": 1,
+                    "default": "X-Forwarded-For",
+                    "description": "The one header a listed proxy puts the client's address in, as nginx's real_ip_header. X-Forwarded-For is walked past listed hops; any other header, such as X-Real-IP or CF-Connecting-IP, holds one address, the last if it appears twice. Only this header is read, so a proxy that sets it cannot be talked past with another. Headers llama-swap reads for something else, such as Authorization or Host, are refused. Needs trustedProxies."
                 }
             },
             "additionalProperties": false,

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // CORSWildcardOrigin allows any origin. It is the default when
@@ -40,8 +42,8 @@ type SecurityConfig struct {
 	CORS CORSConfig `yaml:"cors"`
 
 	// TrustedProxies lists the reverse proxies, by address or CIDR range,
-	// whose forwarded headers llama-swap believes: X-Forwarded-For and
-	// X-Real-IP for the client's address, X-Forwarded-Host and
+	// whose forwarded headers llama-swap believes: the one ClientIPHeader
+	// names for the client's address, and X-Forwarded-Host and
 	// X-Forwarded-Proto for how the browser reached it.
 	//
 	// Absent keeps the legacy reading: the request log, activity and
@@ -53,6 +55,34 @@ type SecurityConfig struct {
 	// are dropped. An empty list trusts no proxy at all. As with
 	// CORS.AllowedOrigins, nil and empty are told apart.
 	TrustedProxies []string `yaml:"trustedProxies"`
+
+	// ClientIPHeader names the one header a trusted proxy puts the client's
+	// address in, as nginx's real_ip_header does. X-Forwarded-For, the
+	// default, is walked; any other, such as X-Real-IP, holds one address,
+	// the last if a request carries it twice. Only the named header is read,
+	// so a proxy that sets one cannot be talked past with another.
+	ClientIPHeader string `yaml:"clientIPHeader"`
+}
+
+// securityKeys are the settings the security block knows. A misspelled one
+// would otherwise leave, say, trustedProxies unset without a word.
+var securityKeys = map[string]bool{"cors": true, "trustedProxies": true, "clientIPHeader": true}
+
+// UnmarshalYAML rejects a setting the security block does not know. Only
+// its own keys are checked; cors keeps its tolerant decoding.
+func (s *SecurityConfig) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.MappingNode && node.Tag != "!!null" {
+		return fmt.Errorf("security: must be a map of settings such as cors and trustedProxies")
+	}
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			if key := node.Content[i].Value; !securityKeys[key] {
+				return fmt.Errorf("security: unknown setting %q", key)
+			}
+		}
+	}
+	type plain SecurityConfig
+	return node.Decode((*plain)(s))
 }
 
 // CORSConfig controls the Access-Control-* headers llama-swap sends.

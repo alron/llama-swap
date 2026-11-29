@@ -3,8 +3,13 @@ package config
 import (
 	"fmt"
 	"net/netip"
+	"net/textproto"
 	"strings"
 )
+
+// DefaultClientIPHeader is the header a trusted proxy's client address is
+// read from when security.clientIPHeader is not set.
+const DefaultClientIPHeader = "X-Forwarded-For"
 
 // ProxyTrust returns security.trustedProxies as address ranges, and whether
 // the key is set at all. Unset keeps the legacy reading of forwarded
@@ -22,10 +27,42 @@ func (s SecurityConfig) ProxyTrust() ([]netip.Prefix, bool) {
 	return prefixes, true
 }
 
-func validateTrustedProxies(entries []string) error {
-	for _, entry := range entries {
+// notClientIPHeaders are headers llama-swap reads for something else, or that
+// carry no client address. Naming one as clientIPHeader would only confuse:
+// from a connection that is not trusted, the named header is removed, so
+// Authorization would strip every key. Sec-* fetch metadata is refused too.
+var notClientIPHeaders = map[string]bool{
+	"Host": true, "Authorization": true, "X-Api-Key": true, "Cookie": true,
+	"Content-Type": true, "Content-Length": true, "Content-Encoding": true, "Transfer-Encoding": true,
+	"Connection": true, "Upgrade": true, "Origin": true, "Referer": true, "Accept": true, "User-Agent": true,
+	"X-Forwarded-Host": true, "X-Forwarded-Proto": true, "Forwarded": true,
+}
+
+// EffectiveClientIPHeader returns the canonical name of the header a
+// trusted proxy's client address is read from.
+func (s SecurityConfig) EffectiveClientIPHeader() string {
+	if s.ClientIPHeader == "" {
+		return DefaultClientIPHeader
+	}
+	return textproto.CanonicalMIMEHeaderKey(strings.TrimSpace(s.ClientIPHeader))
+}
+
+func (s SecurityConfig) validateProxies() error {
+	for _, entry := range s.TrustedProxies {
 		if _, err := parseTrustedProxy(entry); err != nil {
-			return err
+			return fmt.Errorf("trustedProxies: %w", err)
+		}
+	}
+	if s.ClientIPHeader != "" {
+		if s.TrustedProxies == nil {
+			return fmt.Errorf("clientIPHeader names the header trusted proxies set, so it needs trustedProxies")
+		}
+		if !IsHTTPToken(strings.TrimSpace(s.ClientIPHeader)) {
+			return fmt.Errorf("clientIPHeader: %q is not a header name", s.ClientIPHeader)
+		}
+		header := s.EffectiveClientIPHeader()
+		if notClientIPHeaders[header] || strings.HasPrefix(header, "Sec-") {
+			return fmt.Errorf("clientIPHeader: %s is not a header for the client's address; name the one your proxy sets, such as X-Forwarded-For or X-Real-IP", header)
 		}
 	}
 	return nil

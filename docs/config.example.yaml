@@ -290,16 +290,25 @@ security:
   # trustedProxies: reverse proxies whose forwarded headers are believed
   # - optional; omit it to read them as before, where the request log takes
   #   the first X-Forwarded-For entry from anyone
-  # - addresses or CIDR ranges; from a listed address, the client is found by
-  #   walking X-Forwarded-For from the right past every listed hop, so a chain
-  #   of proxies works when each one is listed
+  # - addresses or CIDR ranges; from a listed address, the client is read from
+  #   clientIPHeader, X-Forwarded-For walked from the right past every listed
+  #   hop, so a chain of proxies works when each one is listed
   # - the request log, activity, auth log and auth.throttle then use it
   # - from any other address, X-Forwarded-For, X-Real-IP, X-Forwarded-Host
   #   and X-Forwarded-Proto are dropped, never refused
   # - [] trusts no proxy
+  # - a listed proxy must set or remove each header it believes: one it
+  #   passes through is believed as the client sent it
   # - list the proxies, not the whole LAN: a client inside a listed range
   #   could claim any address
   # trustedProxies: [127.0.0.1, 10.0.0.0/24]
+  #
+  # clientIPHeader: the one header the proxies put the client's address in
+  # - optional, default: X-Forwarded-For, walked past listed hops
+  # - any other header, such as X-Real-IP, holds one address; the last
+  #   counts if a request carries it twice
+  # - only this header is read, so set it to the one your proxy sets
+  # clientIPHeader: X-Real-IP
 
   # cors: allowedOrigins is what switches modes
   # - leave allowedOrigins out to keep the permissive default

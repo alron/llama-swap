@@ -45,3 +45,33 @@ func TestConfig_TrustedProxies(t *testing.T) {
 		})
 	}
 }
+
+// TestConfig_ClientIPHeader pins security.clientIPHeader: X-Forwarded-For
+// by default, any header name otherwise, canonical, and only beside
+// trustedProxies.
+func TestConfig_ClientIPHeader(t *testing.T) {
+	load := func(security string) (Config, error) {
+		return LoadConfigFromReader(strings.NewReader("security:\n" + security))
+	}
+	if cfg, err := load("  trustedProxies: [127.0.0.1]\n"); err != nil || cfg.Security.EffectiveClientIPHeader() != "X-Forwarded-For" {
+		t.Errorf("default header = %q (%v), want X-Forwarded-For", cfg.Security.EffectiveClientIPHeader(), err)
+	}
+	if cfg, err := load("  trustedProxies: [127.0.0.1]\n  clientIPHeader: x-real-ip\n"); err != nil || cfg.Security.EffectiveClientIPHeader() != "X-Real-Ip" {
+		t.Errorf("header = %q (%v), want the canonical X-Real-Ip", cfg.Security.EffectiveClientIPHeader(), err)
+	}
+	for name, c := range map[string]struct{ security, want string }{
+		"without trustedProxies": {"  clientIPHeader: X-Real-IP\n", "needs trustedProxies"},
+		"not a header name":      {"  trustedProxies: [127.0.0.1]\n  clientIPHeader: 'X Real IP'\n", "not a header name"},
+		"not an address header":  {"  trustedProxies: [127.0.0.1]\n  clientIPHeader: X-Forwarded-Host\n", "not a header for the client's address"},
+		"a header in other use":  {"  trustedProxies: [127.0.0.1]\n  clientIPHeader: authorization\n", "not a header for the client's address"},
+		"fetch metadata":         {"  trustedProxies: [127.0.0.1]\n  clientIPHeader: Sec-Fetch-Site\n", "not a header for the client's address"},
+		"not a map":              {"  [1]\n", "must be a map of settings"},
+		"a misspelled setting":   {"  trustedProxys: [127.0.0.1]\n", `unknown setting "trustedProxys"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := load(c.security); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("err = %v, want one saying %q", err, c.want)
+			}
+		})
+	}
+}
