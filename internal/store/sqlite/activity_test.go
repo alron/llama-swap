@@ -111,3 +111,46 @@ func TestStore_ActivityTaskBackfill(t *testing.T) {
 		}
 	}
 }
+
+// TestStore_ActivityKeyFilter pins filtering activity by the name of the key
+// that made each request, read from the row's metadata, and by capture, with
+// rows that have no metadata at all mixed in.
+func TestStore_ActivityKeyFilter(t *testing.T) {
+	st, err := New("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	for i, row := range []struct {
+		key, capture string
+		tokens       int
+	}{{"alice", "c1", 1}, {"bob", "c2", 10}, {"", "", 100}, {"alice", "", 1000}} {
+		entry := store.ActivityLogEntry{Timestamp: time.Unix(int64(100+i), 0), Model: "m", ReqPath: "/v1/chat/completions",
+			CaptureID: row.capture, Tokens: store.TokenMetrics{InputTokens: row.tokens}}
+		if row.key != "" {
+			entry.Metadata = map[string]string{"key": row.key}
+		}
+		if _, err := st.Activity().Insert(ctx, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	page, err := st.Activity().List(ctx, store.ActivityQuery{ActivityFilter: store.ActivityFilter{Key: "alice"}, Limit: 10, Page: 1})
+	if err != nil || len(page.Data) != 2 {
+		t.Fatalf("alice's rows = %d, %v; want 2", len(page.Data), err)
+	}
+	stats, err := st.Activity().Stats(ctx, store.ActivityStatsQuery{Key: "alice"})
+	if err != nil || stats.TotalInputTokens != 1001 || stats.TotalRequests != 2 {
+		t.Errorf("alice's stats = %d requests, %d input tokens, %v; want 2 and 1001", stats.TotalRequests, stats.TotalInputTokens, err)
+	}
+	page, err = st.Activity().List(ctx, store.ActivityQuery{ActivityFilter: store.ActivityFilter{Key: "alice", CaptureID: "c2"}, Limit: 10, Page: 1})
+	if err != nil || len(page.Data) != 0 {
+		t.Errorf("bob's capture under alice = %d rows, %v; want none", len(page.Data), err)
+	}
+	page, err = st.Activity().List(ctx, store.ActivityQuery{Limit: 10, Page: 1})
+	if err != nil || len(page.Data) != 4 {
+		t.Errorf("unfiltered rows = %d, %v; want 4", len(page.Data), err)
+	}
+}

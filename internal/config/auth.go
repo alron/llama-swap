@@ -141,6 +141,13 @@ type AccessConfig struct {
 	// running: a read-only consumer. Not set means true; read it with
 	// MayLoad.
 	Load *bool `yaml:"load"`
+
+	// UI lets the key use the web UI, scoped to its models and its own
+	// requests: the Models, Playground and Activity pages. Without it a
+	// limited key is for API clients only. Logs, other keys' activity,
+	// config, the Help agent and every control (unload, pause, profiles)
+	// stay closed either way.
+	UI bool `yaml:"ui"`
 }
 
 // MayLoad reports whether the key's requests may start a model.

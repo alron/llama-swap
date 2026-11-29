@@ -64,6 +64,8 @@ type ActivityFilter struct {
 	MinID     int       // inclusive lower bound on ID; 0 is unbounded
 	MaxID     int       // inclusive upper bound on ID; 0 is unbounded
 	SrcPrefix string    // literal source prefix; empty matches every source
+	Key       string    // name of the key that made the request (metadata key); empty matches all
+	CaptureID string    // the row whose capture this is; empty matches all
 }
 
 // ActivityQuery selects one page of activity rows.
@@ -148,6 +150,9 @@ func TotalPages(total, limit int) int {
 // ActivityStatsQuery narrows a Stats call. An empty Model matches all models.
 type ActivityStatsQuery struct {
 	Model string
+	// Key limits the stats to the requests one named key made; empty
+	// covers every request.
+	Key string
 }
 
 // ActivityStats are aggregate totals and speed histograms over activity rows.

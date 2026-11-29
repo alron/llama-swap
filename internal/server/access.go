@@ -274,7 +274,7 @@ func createAccessRefuseMiddleware(cfg config.Config, report auth.Reporter) chain
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if _, limited := accessFor(cfg, r); limited {
+			if entry, limited := accessFor(cfg, r); limited && !(entry.UI && uiRoute(r)) {
 				report.Report(r, auth.Event{Kind: auth.AccessDenied, Who: auth.Who(r.Context())})
 				swaputil.SendResponse(w, r, http.StatusForbidden, "forbidden: this key may only use the models auth.access lists for it")
 				return
@@ -309,4 +309,21 @@ func dropUpgrade(h http.Header) {
 // byte, leaving the upstream to fall back to its default model.
 func plainName(s string) bool {
 	return utf8.ValidString(s) && strings.IndexFunc(s, unicode.IsControl) < 0
+}
+
+// uiRoute reports whether r is one of the routes the web UI needs to show a
+// limited key with ui: true its own models and requests. Their handlers
+// narrow what they return to that key. Everything else the UI can do, such
+// as logs, controls and the Help agent, is for keys without limits.
+func uiRoute(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	switch p := r.URL.Path; {
+	case p == "/api/version", p == "/api/events", p == "/api/metrics/activity", p == "/api/metrics/stats":
+		return true
+	case strings.HasPrefix(p, "/ui/"), strings.HasPrefix(p, "/api/captures/"):
+		return true
+	}
+	return false
 }

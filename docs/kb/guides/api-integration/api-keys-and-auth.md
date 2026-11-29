@@ -3,7 +3,7 @@ title: API keys, access control, and keeping secrets out of your config
 summary: apiKeys or the auth block; named keys can be limited to models with auth.access; auth.use form gives browsers a login page; auth.throttle slows down guessing.
 category: guides
 tags: [security, api-keys, auth, secrets, env, rate-limit, users, permissions, access-control, login, password-manager, session, cookie, per-key, model-access, audit, fail2ban, logging]
-config_keys: [apiKeys, auth, auth.use, auth.settings.basic, auth.access, auth.access.*.models, auth.access.*.load, auth.throttle, auth.throttle.failures, auth.throttle.window, auth.throttle.delay, auth.settings.form.keys, auth.settings.form.sessionTTL, auth.settings.form.sessionMaxLifetime, auth.settings.form.sessionSecret, macros, peers.*.apiKey, models.*.env]
+config_keys: [apiKeys, auth, auth.use, auth.settings.basic, auth.access, auth.access.*.models, auth.access.*.load, auth.access.*.ui, auth.throttle, auth.throttle.failures, auth.throttle.window, auth.throttle.delay, auth.settings.form.keys, auth.settings.form.sessionTTL, auth.settings.form.sessionMaxLifetime, auth.settings.form.sessionSecret, macros, peers.*.apiKey, models.*.env]
 updated: 2026-11-27
 ---
 
@@ -215,7 +215,8 @@ auth:
 `qwen-coder` for inference, sees only those two in `/v1/models`, and gets a
 403 everywhere else: the web UI, everything under `/api/`, `/upstream/`,
 `/unload`, `/logs`. Every key with an entry is API-only, for the models it
-lists; `models: ["*"]` makes an API-only key for every model.
+lists, unless it also has `ui: true` (below); `models: ["*"]` makes an
+API-only key for every model.
 
 Things to know:
 
@@ -254,6 +255,12 @@ Things to know:
   profiles pick a model, and only to this instance's models; a peer loads by
   its own rules. With `models: ["*"]` it may use whatever happens to be
   loaded.
+- **`ui: true` opens the web UI to a limited key, scoped to it.** Its Models
+  and Playground pages show only its models, and Activity only its own
+  requests and their captures, since captures hold whole prompts. Logs, other
+  keys' requests, config, the Help agent, `/upstream/` and every control
+  (unload, pause, switching profiles) stay closed. Without `ui`, a limited key
+  is for API clients only and the UI answers it with 403.
 - **Name every key or none.** A list of keys is anonymous: those keys have
   full access and `access` cannot refer to them. `apiKeys` cannot be named and
   cannot be combined with `auth`, so move the keys into `auth.settings`.
@@ -263,7 +270,7 @@ Things to know:
   listed for a key in two files add up, so a file can widen a key's access but
   not narrow it.
 - **With `form`, a login counts as the key used.** A limited key can log in,
-  but the UI then answers 403, since the UI is not one of its models.
+  but without `ui: true` the UI then answers 403.
 
 ## Seeing who made a request, and failed attempts
 

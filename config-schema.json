@@ -888,6 +888,11 @@
                                 "type": "boolean",
                                 "default": true,
                                 "description": "Whether the key's requests may start one of this instance's models, swapping others out. false keeps it to models already running: a request for a stopped one gets a 409. Peers load by their own rules."
+                            },
+                            "ui": {
+                                "type": "boolean",
+                                "default": false,
+                                "description": "Lets the key use the web UI, scoped to its models and its own requests: the Models, Playground and Activity pages. Logs, other keys' activity and captures, config, the Help agent and every control (unload, pause, profiles) stay closed. Without it a limited key is for API clients only."
                             }
                         },
                         "required": [

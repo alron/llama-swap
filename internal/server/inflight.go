@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mostlygeek/llama-swap/internal/auth"
 	"github.com/mostlygeek/llama-swap/internal/chain"
 	"github.com/mostlygeek/llama-swap/internal/config"
 	"github.com/mostlygeek/llama-swap/internal/event"
@@ -97,6 +98,14 @@ func (t *inflightTracker) Add(r *http.Request, cancel context.CancelFunc) string
 	if data, ok := swaputil.ReadContext(r.Context()); ok {
 		entry.Model = data.ModelID
 		entry.Metadata = copyMetadata(data.Metadata)
+	}
+	// The name of the key that made the request, as on its activity row, so
+	// a key that may only see its own requests can be shown just those.
+	if who := auth.Who(r.Context()); who != "" {
+		if entry.Metadata == nil {
+			entry.Metadata = make(map[string]string)
+		}
+		entry.Metadata["key"] = who
 	}
 
 	t.mu.Lock()

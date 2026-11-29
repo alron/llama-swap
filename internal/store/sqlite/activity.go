@@ -136,14 +136,21 @@ func (r *activityRepository) List(ctx context.Context, query store.ActivityQuery
 }
 
 func (r *activityRepository) Stats(ctx context.Context, query store.ActivityStatsQuery) (store.ActivityStats, error) {
-	filter := store.ActivityFilter{}
+	filter := store.ActivityFilter{Key: query.Key}
 	if model := strings.TrimSpace(query.Model); model != "" {
 		filter.Models = []string{model}
 	}
 	where, args := activityWhere(filter)
+	// MAX(id) counts every request ever made, rows pruned since included
+	// (#1136). One key's requests have no such total, so they are counted
+	// from the rows still kept.
+	total := "COALESCE(MAX(id), 0)"
+	if query.Key != "" {
+		total = "COUNT(*)"
+	}
 	row := r.db.QueryRowContext(ctx, `
 		SELECT
-			COALESCE(MAX(id), 0),
+			`+total+`,
 			COALESCE(SUM(input_tokens), 0),
 			COALESCE(SUM(output_tokens), 0),
 			COALESCE(SUM(CASE WHEN cache_tokens > 0 THEN cache_tokens ELSE 0 END), 0)
@@ -272,6 +279,17 @@ func activityWhere(filter store.ActivityFilter) (string, []any) {
 		// characters remain data) and can use idx_activity_src_created_id.
 		conditions = append(conditions, "src >= ? AND src < ?")
 		args = append(args, filter.SrcPrefix, filter.SrcPrefix+"\U0010FFFF")
+	}
+
+	if filter.Key != "" {
+		// The key name is in the row's metadata, as "key"; rows without
+		// metadata store it as an empty string, which is not valid JSON.
+		conditions = append(conditions, "CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.key') END = ?")
+		args = append(args, filter.Key)
+	}
+	if filter.CaptureID != "" {
+		conditions = append(conditions, "capture_id = ?")
+		args = append(args, filter.CaptureID)
 	}
 
 	if len(conditions) == 0 {

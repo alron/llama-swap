@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mostlygeek/llama-swap/internal/auth"
 	"github.com/mostlygeek/llama-swap/internal/config"
 	"github.com/mostlygeek/llama-swap/internal/event"
 	"github.com/mostlygeek/llama-swap/internal/logmon"
@@ -231,6 +232,10 @@ func (s *Server) handleAPIActivity(w http.ResponseWriter, r *http.Request) {
 		swaputil.SendResponse(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
+	// A key auth.access limits sees only the requests it made.
+	if _, limited := accessFor(s.cfg, r); limited {
+		query.Key = auth.Who(r.Context())
+	}
 	page, err := s.store.Activity().List(r.Context(), query)
 	if err != nil {
 		swaputil.SendResponse(w, r, http.StatusInternalServerError, "failed to get activity")
@@ -243,9 +248,11 @@ func (s *Server) handleAPIActivity(w http.ResponseWriter, r *http.Request) {
 
 // handleAPIActivityStats serves aggregate activity statistics and histograms.
 func (s *Server) handleAPIActivityStats(w http.ResponseWriter, r *http.Request) {
-	stats, err := s.store.Activity().Stats(r.Context(), store.ActivityStatsQuery{
-		Model: strings.TrimSpace(r.URL.Query().Get("model")),
-	})
+	query := store.ActivityStatsQuery{Model: strings.TrimSpace(r.URL.Query().Get("model"))}
+	if _, limited := accessFor(s.cfg, r); limited {
+		query.Key = auth.Who(r.Context())
+	}
+	stats, err := s.store.Activity().Stats(r.Context(), query)
 	if err != nil {
 		swaputil.SendResponse(w, r, http.StatusInternalServerError, "failed to get activity stats")
 		return
@@ -509,6 +516,18 @@ func (s *Server) handleAPICapture(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Captures hold whole prompts and replies, so a limited key may read only
+	// those of its own requests. Another's looks the same as a missing one.
+	if _, limited := accessFor(s.cfg, r); limited {
+		page, err := s.store.Activity().List(r.Context(), store.ActivityQuery{
+			ActivityFilter: store.ActivityFilter{CaptureID: id, Key: auth.Who(r.Context())},
+			Limit:          1,
+		})
+		if err != nil || len(page.Data) == 0 {
+			swaputil.SendResponse(w, r, http.StatusNotFound, "capture not found")
+			return
+		}
+	}
 	capture := s.metrics.getCaptureByID(id)
 	if capture == nil {
 		swaputil.SendResponse(w, r, http.StatusNotFound, "capture not found")
@@ -641,18 +660,55 @@ func (s *Server) serveSSE(w http.ResponseWriter, r *http.Request, name string, s
 // requests, UI config, profile and pause changes) to the client as Server-Sent
 // Events. Log data has its own stream, handleAPILogEvents.
 func (s *Server) handleAPIEvents(w http.ResponseWriter, r *http.Request) {
+	// A key auth.access limits, which only reaches this with ui: true, is
+	// shown its own models and its own requests, and none of the controls.
+	entry, limited := accessFor(s.cfg, r)
+	who := auth.Who(r.Context())
+	ownRequest := func(metadata map[string]string) bool {
+		return !limited || metadata["key"] == who
+	}
+
 	s.serveSSE(w, r, "handleAPIEvents", func(send func(messageEnvelope)) func() {
 		sendModels := func() {
-			if data, err := json.Marshal(s.modelStatus()); err == nil {
+			models := s.modelStatus()
+			if limited {
+				own := models[:0]
+				for _, m := range models {
+					if entry.AllowsModel(s.cfg, m.Id) {
+						own = append(own, m)
+					}
+				}
+				models = own
+			}
+			if data, err := json.Marshal(models); err == nil {
 				send(messageEnvelope{Type: msgTypeModelStatus, Data: string(data)})
 			}
 		}
-		sendActivity := func(id int) {
-			if j, err := json.Marshal(map[string]int{"id": id}); err == nil {
+		sendActivity := func(row ActivityLogEntry) {
+			if !ownRequest(row.Metadata) {
+				return
+			}
+			if j, err := json.Marshal(map[string]int{"id": row.ID}); err == nil {
 				send(messageEnvelope{Type: msgTypeActivity, Data: string(j)})
 			}
 		}
 		sendInFlight := func(update swaputil.InFlightRequestsEvent) {
+			switch update.Operation {
+			case inflightOperationSnapshot:
+				if limited {
+					own := []swaputil.InflightRequestEntry{}
+					for _, req := range update.Requests {
+						if ownRequest(req.Metadata) {
+							own = append(own, req)
+						}
+					}
+					update.Requests = own
+				}
+			case inflightOperationUpsert:
+				if update.Request != nil && !ownRequest(update.Request.Metadata) {
+					return
+				}
+			}
 			if update.Operation == inflightOperationSnapshot && update.Requests == nil {
 				update.Requests = []swaputil.InflightRequestEntry{}
 			}
@@ -663,19 +719,30 @@ func (s *Server) handleAPIEvents(w http.ResponseWriter, r *http.Request) {
 		sendUIConfig := func() {
 			// The UI hides its Help page when the help agent is disabled,
 			// and shows a logout button only when there is a form login.
+			// A limited key's UI hides what it cannot reach, the Help agent
+			// among it.
 			type uiAuth struct {
-				FormLogin bool `json:"formLogin"`
+				FormLogin bool   `json:"formLogin"`
+				Key       string `json:"key,omitempty"`
+				Limited   bool   `json:"limited,omitempty"`
+			}
+			helpAgent := s.cfg.HelpAgent
+			if limited {
+				helpAgent.Disable = true
 			}
 			uiConfig := struct {
 				config.UIConfig
 				HelpAgent config.HelpAgentConfig `json:"helpagent"`
 				Auth      uiAuth                 `json:"auth"`
-			}{s.cfg.UI, s.cfg.HelpAgent, uiAuth{FormLogin: s.cfg.EffectiveAuth().Uses(config.AuthForm)}}
+			}{s.cfg.UI, helpAgent, uiAuth{FormLogin: s.cfg.EffectiveAuth().Uses(config.AuthForm), Key: who, Limited: limited}}
 			if j, err := json.Marshal(uiConfig); err == nil {
 				send(messageEnvelope{Type: msgTypeUIConfig, Data: string(j)})
 			}
 		}
 		sendProfile := func() {
+			if limited {
+				return
+			}
 			if j, err := json.Marshal(map[string]any{"active": nullableProfile(s.ActiveProfile())}); err == nil {
 				send(messageEnvelope{Type: msgTypeProfile, Data: string(j)})
 			}
@@ -697,7 +764,7 @@ func (s *Server) handleAPIEvents(w http.ResponseWriter, r *http.Request) {
 				sendProfile()
 				sendModels()
 			}),
-			event.On(func(e ActivityLogEvent) { sendActivity(e.Metrics.ID) }),
+			event.On(func(e ActivityLogEvent) { sendActivity(e.Metrics) }),
 			event.On(func(e swaputil.InFlightRequestsEvent) { sendInFlight(e) }),
 			event.On(func(e swaputil.InferencePausedEvent) { sendPause() }),
 		}
