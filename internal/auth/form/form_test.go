@@ -961,3 +961,54 @@ func TestForm_ClockDriftKeepsSessions(t *testing.T) {
 		t.Error("an instance two minutes behind refused the issuer's cookie")
 	}
 }
+
+// TestForm_RenewEndpoint pins POST /ui/renew, which the UI sends when
+// someone clicks or types: it renews a valid session to a full sessionTTL
+// for a request from this instance's own pages, refuses one from another
+// site, answers a request without a session with the login marker, and
+// renews nothing past sessionMaxLifetime.
+func TestForm_RenewEndpoint(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	cfg := formLoginConfig("secret")
+	ttl, maxLifetime := 3600, 7200
+	cfg.Auth.Settings.Form.SessionTTL = &ttl
+	cfg.Auth.Settings.Form.SessionMaxLifetime = &maxLifetime
+	sa := sessionsFor(cfg)
+	sa.now = func() time.Time { return now }
+	renew := func(site string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/ui/renew", nil)
+		if site != "" {
+			r.Header.Set("Sec-Fetch-Site", site)
+		}
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		sa.handleRenew(w, r)
+		return w
+	}
+
+	// A session due to end in a minute is renewed to the full hour.
+	expiring := sessionCookieSince(sa, "secret", now.Add(-time.Hour), now.Add(time.Minute))
+	w := renew("same-origin", expiring)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("renewing a valid session: status = %d, want 204", w.Code)
+	}
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].MaxAge != ttl {
+		t.Errorf("renewal set %v, want one cookie lasting the %ds sessionTTL", cookies, ttl)
+	}
+
+	if w := renew("cross-site", expiring); w.Code != http.StatusForbidden || len(w.Result().Cookies()) != 0 {
+		t.Errorf("renewal from another site: status = %d, cookies %v; want 403 and none", w.Code, w.Result().Cookies())
+	}
+	if w := renew("same-origin", nil); w.Code != http.StatusUnauthorized || w.Header().Get(swaputil.LoginRequiredHeader) != "required" {
+		t.Errorf("renewal without a session: status = %d, marker %q; want 401 sending the UI to log in", w.Code, w.Header().Get(swaputil.LoginRequiredHeader))
+	}
+
+	// At sessionMaxLifetime the session stays as it is, ending on time.
+	capped := sessionCookieSince(sa, "secret", now.Add(-2*time.Hour+time.Minute), now.Add(time.Minute))
+	if w := renew("same-origin", capped); w.Code != http.StatusNoContent || len(w.Result().Cookies()) != 0 {
+		t.Errorf("renewal at sessionMaxLifetime: status = %d, cookies %v; want 204 and none", w.Code, w.Result().Cookies())
+	}
+}

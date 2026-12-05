@@ -135,7 +135,8 @@ Things to know:
 - **Failed attempts are not throttled by default.** Neither the login page
   nor the API, which accepts the same keys, slows down guessing unless
   `auth.throttle` is set (see below). Use a long random key either way.
-- **A session lasts while it is used.** Loading a page, or doing something such
+- **A session lasts while it is used.** Loading a page, clicking or typing
+  anywhere in the UI (checked at most once a minute), or doing something such
   as sending a chat, unloading a model or switching profiles, renews it for a
   full `sessionTTL`. So `sessionTTL` is how long a browser stays logged in after
   it was last used. Renewal stops at `sessionMaxLifetime` after login (`0`
@@ -144,10 +145,10 @@ Things to know:
   `sessionMaxLifetime: 0` keeps a browser logged in indefinitely as long as it
   is used at least every 200 days. Background requests do not count: a tab left
   open on a page that polls, such as llama-server's own UI under `/upstream/`,
-  still logs out. Neither does only reading pages without reloading. A proxied
-  UI that writes on its own, say by POSTing on a timer, does count. When a
-  session ends, any request still running is cut off and the UI returns to the
-  login page.
+  still logs out. Neither does reading a page without clicking or typing. A
+  proxied UI that writes on its own, say by POSTing on a timer, does count.
+  When a session ends, any request still running is cut off and the UI returns
+  to the login page.
 - **A restart logs browsers out; a config reload does not.** Sessions are
   signed with a secret generated at startup. Set `sessionSecret` (32+
   characters, ideally `${env.*}`) to keep them across restarts. Changing it, or

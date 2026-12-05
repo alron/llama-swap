@@ -1,9 +1,17 @@
 import "./index.css";
 import App from "./App.svelte";
 import { mount } from "svelte";
-import { watchSession } from "./lib/session";
+import { renewOnActivity, watchSession } from "./lib/session";
+import { formLoginEnabled } from "./stores/api";
 
 watchSession();
+
+// Under form login, using the UI renews the session; see renewOnActivity.
+let stopRenewing: (() => void) | undefined;
+formLoginEnabled.subscribe((enabled) => {
+  stopRenewing?.();
+  stopRenewing = enabled ? renewOnActivity() : undefined;
+});
 
 // After llama-swap is upgraded, a tab that was left open still references the
 // old hashed chunk filenames. The server answers those with a 404 (text/plain),

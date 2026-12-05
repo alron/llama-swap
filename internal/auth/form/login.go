@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/mostlygeek/llama-swap/internal/auth"
+	"github.com/mostlygeek/llama-swap/internal/swaputil"
 )
 
 //go:embed login.html
@@ -99,6 +100,35 @@ func (sa *sessionAuth) handleLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	sa.expireCookies(w, r, "")
 	redirectRelative(w, "login", http.StatusSeeOther)
+}
+
+// handleRenew renews the browser's session for activity the UI reports: a
+// click or key press that makes no request a renewal could see, such as
+// moving between the UI's pages, which fetch their data with GETs. GETs do
+// not renew by themselves, since a page left open fetches in the background
+// and would keep its session alive with nobody there. The UI sends this at
+// most once a minute while someone uses it.
+//
+// Like a renewal by any other request, it needs a valid session on a request
+// from this instance's own pages, and stops at sessionMaxLifetime. Without a
+// session it answers as auth does, with the marker that sends the UI to the
+// login page.
+func (sa *sessionAuth) handleRenew(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !sameOriginRequest(r) {
+		http.Error(w, "llama-swap: cross-origin renewal rejected", http.StatusForbidden)
+		return
+	}
+	state, sess := sa.check(r)
+	if state != sessionValid {
+		w.Header().Set(swaputil.LoginRequiredHeader, "required")
+		http.Error(w, "llama-swap: log in", http.StatusUnauthorized)
+		return
+	}
+	if renewed, ok := sa.renew(sess); ok {
+		http.SetCookie(w, sa.cookie(r, renewed))
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // expireCookies expires the session cookies of this instance r carries,

@@ -61,6 +61,38 @@ export function watchSession(): void {
   };
 }
 
+/** How often, at most, activity in the UI renews the session. */
+export const RENEW_INTERVAL_MS = 60_000;
+
+/**
+ * Renews the form login session while someone uses the UI. Moving between
+ * its pages fetches data with GETs, which do not renew a session, so that a
+ * page left open, fetching in the background, still logs out after
+ * sessionTTL. So a click or key press anywhere in the UI sends POST
+ * ui/renew instead, at most once a minute. A session that has ended sends
+ * the UI to the login page, through watchSession. Returns a function that
+ * stops it.
+ */
+export function renewOnActivity(): () => void {
+  let last = -Infinity;
+  const onActivity = () => {
+    const now = Date.now();
+    if (now - last < RENEW_INTERVAL_MS) return;
+    last = now;
+    fetch(apiUrl("/ui/renew"), { method: "POST" }).catch(() => {
+      // The server is unreachable; the next activity tries again.
+      last = -Infinity;
+    });
+  };
+  const options = { capture: true, passive: true };
+  window.addEventListener("pointerdown", onActivity, options);
+  window.addEventListener("keydown", onActivity, options);
+  return () => {
+    window.removeEventListener("pointerdown", onActivity, options);
+    window.removeEventListener("keydown", onActivity, options);
+  };
+}
+
 /** Ends the form login session and returns to the login page. */
 export async function logout(): Promise<void> {
   try {

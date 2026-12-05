@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { sessionEnded, loginUrl, watchSession, LOGIN_REQUIRED_HEADER } from "./session";
+import { sessionEnded, loginUrl, watchSession, renewOnActivity, LOGIN_REQUIRED_HEADER, RENEW_INTERVAL_MS } from "./session";
 
 const res = (status: number, headers: Record<string, string> = {}) => new Response(null, { status, headers });
 
@@ -52,5 +52,43 @@ describe("session", () => {
     expect((await window.fetch("/api/events")).status).toBe(401);
     expect(assign).toHaveBeenCalledTimes(1);
     expect(assign).toHaveBeenCalledWith("/prefix/ui/login?next=%2Fui%2F#/models");
+  });
+});
+
+describe("renewOnActivity", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("renews on a click or key press at most once a minute, until stopped", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_800_000_000_000);
+    const listeners = new Map<string, () => void>();
+    vi.stubGlobal("window", {
+      location: { pathname: "/ui/" },
+      addEventListener: (type: string, fn: () => void) => listeners.set(type, fn),
+      removeEventListener: (type: string) => listeners.delete(type),
+    });
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const stop = renewOnActivity();
+    listeners.get("pointerdown")!();
+    listeners.get("keydown")!();
+    listeners.get("pointerdown")!();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith("/ui/renew", { method: "POST" });
+
+    vi.setSystemTime(1_800_000_000_000 + RENEW_INTERVAL_MS - 1);
+    listeners.get("keydown")!();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(1_800_000_000_000 + RENEW_INTERVAL_MS);
+    listeners.get("keydown")!();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    stop();
+    expect(listeners.size).toBe(0);
   });
 });

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mostlygeek/llama-swap/internal/config"
+	"github.com/mostlygeek/llama-swap/internal/swaputil"
 )
 
 // sessionCookiePrefix starts the name of every form login cookie.
@@ -530,5 +531,28 @@ auth:
 	// theirs is checked.
 	if code, _, took := call(http.MethodGet, "/v1/models", alice, "wrong"); code != http.StatusOK || took > 500*time.Millisecond {
 		t.Errorf("a session request with a key from a throttled address: status = %d after %v, want 200 at once", code, took)
+	}
+}
+
+// TestServer_LoginRenewRoute pins that form mode serves POST /ui/renew,
+// which the UI sends on a click or key press, to a browser logged in from
+// this instance's own pages, and sends one without a session to log in.
+func TestServer_LoginRenewRoute(t *testing.T) {
+	s := newTestServerWithConfig(formLoginConfig("secret"), newStubRouter(nil, ""), newStubRouter(nil, ""))
+	cookie := loginCookie(t, s, "secret")
+	renew := func(cookie *http.Cookie) *httptest.ResponseRecorder {
+		r := browserRequest(http.MethodPost, "/ui/renew", "same-origin", "cors", "empty")
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w
+	}
+	if w := renew(cookie); w.Code != http.StatusNoContent {
+		t.Errorf("renewal with a session: status = %d, want 204", w.Code)
+	}
+	if w := renew(nil); w.Code != http.StatusUnauthorized || w.Header().Get(swaputil.LoginRequiredHeader) != "required" {
+		t.Errorf("renewal without a session: status = %d, want 401 with the login marker", w.Code)
 	}
 }

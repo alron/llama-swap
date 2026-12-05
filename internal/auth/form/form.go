@@ -213,6 +213,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /ui/login", h.sessions.handleLoginPage)
 	mux.HandleFunc("POST /ui/login", h.sessions.handleLogin)
 	mux.HandleFunc("POST /ui/logout", h.sessions.handleLogout)
+	mux.HandleFunc("POST /ui/renew", h.sessions.handleRenew)
 }
 
 // deliberateAPIKey is swaputil.ExtractAPIKey without Basic auth: the key from
