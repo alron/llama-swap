@@ -22,6 +22,16 @@ import (
 // missing the key anywhere fails the test.
 func TestProcessCommand_ProxyApiKey(t *testing.T) {
 	skipIfNoSimpleResponder(t)
+	// disablePassthroughAuth strips the client's headers first; the key must
+	// still be added after it.
+	for _, disable := range []bool{false, true} {
+		t.Run(fmt.Sprintf("disablePassthroughAuth=%v", disable), func(t *testing.T) {
+			testProxyApiKey(t, disable)
+		})
+	}
+}
+
+func testProxyApiKey(t *testing.T, disablePassthroughAuth bool) {
 
 	const key = "upstream-secret"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -49,6 +59,8 @@ func TestProcessCommand_ProxyApiKey(t *testing.T) {
 		CheckEndpoint:      "/health",
 		HealthCheckTimeout: 10,
 		ProxyApiKey:        key,
+
+		DisablePassthroughAuth: disablePassthroughAuth,
 	})
 
 	// Ready only if the health check carried the key.
