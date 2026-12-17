@@ -392,8 +392,10 @@ to `apiKeys`, which clients present *to* llama-swap, so the two can be rotated
 separately. It is for models llama-swap runs; a remote API such as OpenRouter is
 a peer, and takes `peers.<id>.apiKey` instead (below).
 
-Without `proxyApiKey`, the client's credentials are passed through unchanged.
-That works only when the client sends the upstream's key as a Bearer token.
+Without `proxyApiKey`, the client's credentials are passed through unchanged,
+unless `disablePassthroughAuth` strips them (below); with it, they are
+replaced either way. Passing them through works only when the client sends
+the upstream's key as a Bearer token.
 A browser that logged in to the web UI sends it as Basic auth, which
 llama-server rejects, so the Playground fails with `401 invalid api key` while
 `curl` with the same key succeeds.
@@ -440,7 +442,9 @@ a third-party API. A peer `apiKey`, when set, still replaces the forwarded
 headers.
 
 Local models get the client's headers by default, which some upstreams (such
-as `llama-server --api-key`) rely on. To strip them for one model:
+as `llama-server --api-key`) rely on; give such an upstream its own key with
+[`proxyApiKey`](#upstreams-that-require-their-own-key) instead, and the
+client's key never reaches it. To strip them for one model:
 
 ```yaml
 models:
