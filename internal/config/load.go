@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -207,10 +208,11 @@ func LoadConfigFromReader(r io.Reader) (Config, error) {
 			return Config{}, fmt.Errorf("model %s: invalid proxy URL: %w", modelId, err)
 		}
 
-		// A key read from an env file often brings a trailing newline, which
-		// would make every request to the upstream fail as an invalid header.
-		if strings.ContainsAny(modelConfig.ProxyApiKey, " \t\r\n") {
-			return Config{}, fmt.Errorf("model %s: proxyApiKey cannot contain whitespace", modelId)
+		// A key read from an env file often brings a trailing newline, and any
+		// whitespace or control character would make every request to the
+		// upstream fail as an invalid header.
+		if strings.ContainsFunc(modelConfig.ProxyApiKey, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+			return Config{}, fmt.Errorf("model %s: proxyApiKey cannot contain whitespace or control characters", modelId)
 		}
 
 		if modelConfig.SendLoadingState == nil {

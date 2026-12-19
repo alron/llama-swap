@@ -1854,8 +1854,8 @@ models:
 		assert.Equal(t, "", config.Models["unset"].ProxyApiKey)
 	})
 
-	t.Run("whitespace rejected", func(t *testing.T) {
-		for _, key := range []string{`"abc def"`, `"abc\n"`, `"\tabc"`} {
+	t.Run("whitespace and control characters rejected", func(t *testing.T) {
+		for _, key := range []string{`"abc def"`, `"abc\n"`, `"\tabc"`, `"abc\x01"`, `"abc\v"`, `"abc\x7f"`} {
 			content := `
 models:
   m:
@@ -1863,7 +1863,7 @@ models:
     proxyApiKey: ` + key + "\n"
 			_, err := LoadConfigFromReader(strings.NewReader(content))
 			if assert.Error(t, err, "proxyApiKey %s", key) {
-				assert.Contains(t, err.Error(), "proxyApiKey cannot contain whitespace")
+				assert.Contains(t, err.Error(), "proxyApiKey cannot contain whitespace or control characters")
 			}
 		}
 	})

@@ -617,8 +617,9 @@ models:
     # - sent as Authorization: Bearer and x-api-key on every request llama-swap
     #   makes to the upstream (health checks included), replacing any key the
     #   client sent, so it is independent of apiKeys
-    # - use an env macro so the key stays out of the config file
-    # proxyApiKey: ${env.LLAMA_SERVER_KEY}
+    # - use an env macro so the key stays out of the config file, and quote
+    #   it: unquoted, YAML can read a key as a number or a comment
+    # proxyApiKey: "${env.LLAMA_SERVER_KEY}"
 
     # filters: a dictionary of filter settings
     # - optional, default: empty dictionary

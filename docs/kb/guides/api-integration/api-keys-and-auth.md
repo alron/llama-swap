@@ -450,7 +450,7 @@ models:
     cmd: llama-server --port ${PORT} ...
     env:
       - "LLAMA_API_KEY=${env.LLAMA_SERVER_KEY}"   # the upstream's own key
-    proxyApiKey: ${env.LLAMA_SERVER_KEY}         # what llama-swap presents upstream
+    proxyApiKey: "${env.LLAMA_SERVER_KEY}"   # what llama-swap presents upstream
 ```
 
 llama-swap sends it as `Authorization: Bearer <key>` and `x-api-key: <key>` on
@@ -466,22 +466,31 @@ a peer, and takes `peers.<id>.apiKey` instead (below).
 
 Without `proxyApiKey`, the client's credentials are passed through unchanged,
 unless `disablePassthroughAuth` strips them (below); with it, they are
-replaced either way. Passing them through works only when the client sends
-the upstream's key as a Bearer token.
-A browser that logged in to the web UI sends it as Basic auth, which
-llama-server rejects, so the Playground fails with `401 invalid api key` while
-`curl` with the same key succeeds.
+replaced either way. Passing them through works only when the client's key
+is the upstream's own and arrives as a Bearer token or `x-api-key`. A browser
+signed in to the web UI sends neither, so the Playground fails with
+`401 Invalid API Key` while `curl` with the same key succeeds, and
+llama-swap can't detect what the upstream supports.
 
 Things to know:
 
 - **Give the upstream its key through `env`, not `cmd`.** A command line,
   `--api-key` included, is visible to every user on the machine in the process
-  list; a process's environment is visible only to its owner and root.
+  list; a process's environment is visible only to its owner and root. At
+  `logLevel: debug`, llama-swap's log prints a model's `env` when it starts
+  it, so the key is in the log then.
+- **Quote the macro, as above.** Unquoted, YAML reads some keys as something
+  else: `0012345678` becomes a number, and one starting with `#` becomes
+  empty, which turns the feature off without a word.
 - **llama-swap becomes the gate.** Anyone llama-swap lets in can use the
   upstream. Keep the upstream's port off the network (llama-server listens on
   localhost by default).
-- **The key cannot contain whitespace.** A key read from a file with a trailing
-  newline fails config loading rather than every request.
+- **The key cannot contain whitespace or control characters.** A key read
+  from a file with a trailing newline fails config loading rather than every
+  request.
+- **A wrong key still looks ready.** llama-server's `/health` needs no key,
+  so the model loads and then every request gets `401 Invalid API Key`.
+  Check that `proxyApiKey` matches the key the upstream was started with.
 - **It is per model.** Models sharing an upstream key each need the line; a
   macro keeps it in one place.
 
