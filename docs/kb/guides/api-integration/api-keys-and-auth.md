@@ -4,7 +4,7 @@ summary: Require API keys with apiKeys or an auth hook chain, limit keys with au
 category: guides
 tags: [security, api-keys, auth, authfile, anonymous, grants, roles, grant-hooks, source-ip, tailcat, lan, no-capture, skip-capture, secrets, env, rate-limit, users, permissions, access-control, hash, sha256, upstream, llama-server, 401]
 config_keys: [apiKeys, auth, grants, macros, peers.*.apiKey, peers.*.enablePassthroughAuth, models.*.env, models.*.disablePassthroughAuth, ui.session, ui.session.ttl, ui.session.maxLifetime, ui.session.secret, models.*.proxyApiKey]
-updated: 2026-12-18
+updated: 2026-12-19
 ---
 
 # API keys and keeping secrets out of your config

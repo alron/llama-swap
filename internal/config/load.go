@@ -208,9 +208,10 @@ func LoadConfigFromReader(r io.Reader) (Config, error) {
 			return Config{}, fmt.Errorf("model %s: invalid proxy URL: %w", modelId, err)
 		}
 
-		// A key read from an env file often brings a trailing newline, and any
-		// whitespace or control character would make every request to the
-		// upstream fail as an invalid header.
+		// A control character, a trailing newline among them, would make
+		// every request to the upstream fail as an invalid header. Other
+		// whitespace is sent as it is, but in a key it is far more likely a
+		// paste or file-reading mistake than part of the key.
 		if strings.ContainsFunc(modelConfig.ProxyApiKey, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 			return Config{}, fmt.Errorf("model %s: proxyApiKey cannot contain whitespace or control characters", modelId)
 		}
